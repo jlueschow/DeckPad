@@ -217,12 +217,12 @@ Task-Status-Änderungen:
 ## Projekt-Pfad
 
 ```
-/Users/johannesluschow/kDrive/01 Eigene Programme/DeckPad/
+~/Developer/Privat/DeckPad/
 ```
 
 ```bash
 # Starten
-cd "/Users/johannesluschow/kDrive/01 Eigene Programme/DeckPad"
+cd ~/Developer/Privat/DeckPad
 python3 app_main.py
 ```
 
