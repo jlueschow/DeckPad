@@ -3,6 +3,7 @@ Scene definitions for AKP03E.
 Each scene defines 6 LCD buttons and 3 knob handlers.
 """
 
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 import actions
@@ -51,7 +52,7 @@ SCENE_PRODUKTIVITAET = Scene(
                app_path="/Applications/05 Prototyp/Claude.app"),
         Button("Kalender",  "📅", (140, 50, 140),
                lambda: actions.open_app("Calendar"),
-               app_path="/Users/johannesluschow/kDrive/01 Eigene Programme/DeckPad/assets/calendar_icon.png"),
+               app_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "calendar_icon.png")),
         Button("Mail",      "✉", (180, 50, 50),
                lambda: actions.open_app("Mail"),
                app_path="/System/Applications/Mail.app"),
