@@ -51,6 +51,14 @@ def _icon_to_pixmap(btn: dict, size: int = ICON_DISP) -> QPixmap:
             data = make_icon(label, icon.get("emoji", ""),
                              tuple(icon.get("bg", [30, 30, 40])),
                              for_device=False)
+        elif itype == "dante_status":
+            from icons import make_dante_status_icon
+            try:
+                from actions import _dante_monitor
+                status = _dante_monitor.get_status()
+            except Exception:
+                status = "DISCONNECTED"
+            data = make_dante_status_icon(status, for_device=False)
         else:
             data = make_icon(label, bg=tuple(icon.get("bg", [30, 30, 40])),
                              for_device=False)

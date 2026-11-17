@@ -435,3 +435,64 @@ def dante_voice_toggle():
         msg = f"Dante Voice Control nicht erreichbar: {e}"
         log(f"dante_voice ✗ {msg}")
         return msg
+
+
+# ── Dante Voice Status Monitor (für Button-Display-Updates) ────────────────────
+class DanteStatusMonitor:
+    """Threadsicherer Status-Monitor mit Background-Polling von dante_app.py:9999."""
+
+    def __init__(self, port=9999, poll_interval=0.5):
+        self._status = "DISCONNECTED"
+        self._port = port
+        self._poll_interval = poll_interval
+        self._running = False
+        self._thread = None
+
+    def start(self):
+        """Startet Background-Polling im Daemon-Thread."""
+        if self._running:
+            return
+        self._running = True
+        import threading
+        self._thread = threading.Thread(target=self._poll_loop, daemon=True)
+        self._thread.start()
+        log("dante_status_monitor ▶ gestartet")
+
+    def stop(self):
+        """Stoppt das Polling."""
+        self._running = False
+
+    def _poll_loop(self):
+        """Pollt Status alle poll_interval Sekunden."""
+        import socket
+        import json
+        import threading
+
+        while self._running:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(2)
+                sock.connect(('localhost', self._port))
+                sock.send("get_status".encode('utf-8'))
+                data = sock.recv(256).decode('utf-8').strip()
+                sock.close()
+
+                resp = json.loads(data)
+                self._status = resp.get("status", "DISCONNECTED")
+                log(f"dante_status ▶ {self._status}")
+            except (ConnectionRefusedError, TimeoutError, OSError, json.JSONDecodeError):
+                self._status = "DISCONNECTED"
+            except Exception as e:
+                log(f"dante_status ✗ Fehler beim Polling: {e}")
+                self._status = "DISCONNECTED"
+
+            time.sleep(self._poll_interval)
+
+    def get_status(self) -> str:
+        """Gibt aktuellen Status zurück (READY / REC / PROCESSING / ERROR / DISCONNECTED)."""
+        return self._status
+
+
+# Globale Instanz: wird beim Import gestartet
+_dante_monitor = DanteStatusMonitor()
+_dante_monitor.start()

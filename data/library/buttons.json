@@ -60,10 +60,9 @@
         {
           "id": "dante_voice_toggle",
           "label": "Voice Chat",
-          "icon": {"type": "symbol", "name": "mic"},
+          "icon": {"type": "dante_status"},
           "action": {
-            "type": "shortcut",
-            "keys": "ctrl+shift+d"
+            "type": "dante_voice_toggle"
           }
         },
         {

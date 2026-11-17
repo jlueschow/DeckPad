@@ -57,10 +57,18 @@ class HIDThread(QObject):
         # Queue: (generation, scene_index, [(btn_index, jpeg_bytes), ...])
         self._render_queue: queue.Queue = queue.Queue()
 
+        # Dante Voice Status-Polling für Button-Display-Updates
+        self._last_dante_status = "DISCONNECTED"
+
         # 10-ms-Tick: HID-Lesen + Upload fertiger Icons (Main-Thread!)
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(10)
         self._poll_timer.timeout.connect(self._tick)
+
+        # 500-ms-Tick: Dante-Status prüfen und Button ggf. re-rendern
+        self._dante_status_timer = QTimer(self)
+        self._dante_status_timer.setInterval(500)
+        self._dante_status_timer.timeout.connect(self._check_dante_status)
 
         # 3-s-Reconnect nach Verbindungsabbruch
         self._reconnect_timer = QTimer(self)
@@ -73,12 +81,14 @@ class HIDThread(QObject):
     def start(self):
         """Startet den Verbindungsversuch (nächste Event-Loop-Iteration)."""
         self._running = True
+        self._dante_status_timer.start()  # Dante-Status-Polling starten
         QTimer.singleShot(0, self._try_connect)
 
     def stop(self):
         self._running = False
         self._poll_timer.stop()
         self._reconnect_timer.stop()
+        self._dante_status_timer.stop()  # Dante-Status-Polling stoppen
         try:
             self._device.disconnect()
         except Exception:
@@ -177,12 +187,35 @@ class HIDThread(QObject):
         self._connected = False
         self.status_message.emit(f"Verbindungsfehler: {exc}")
         self.disconnected.emit()
+
+    # ── Dante Voice Status-Polling (500-ms-Tick) ────────────────────────────────
+    def _check_dante_status(self):
+        """
+        Prüft ob sich der Dante Voice Control Status geändert hat.
+        Wenn ja: re-rendert alle Buttons mit icon.type == "dante_status".
+        """
         try:
-            self._device.disconnect()
-        except Exception:
-            pass
-        if self._running:
-            self._reconnect_timer.start()
+            from actions import _dante_monitor
+            current_status = _dante_monitor.get_status()
+
+            if current_status != self._last_dante_status:
+                self._last_dante_status = current_status
+                log(f"dante_status ▶ Wechsel zu {current_status}, re-render Button")
+
+                # Finde Szene mit dante_status Button und re-render
+                if self._config and self._connected:
+                    scenes = self._config.get("scenes", [])
+                    scene_idx = self._current_scene
+                    if scene_idx < len(scenes):
+                        buttons = scenes[scene_idx].get("buttons", [])
+                        has_dante = any(
+                            btn.get("icon", {}).get("type") == "dante_status"
+                            for btn in buttons
+                        )
+                        if has_dante:
+                            self._start_render(scene_idx)
+        except Exception as e:
+            log(f"dante_status ✗ Check-Fehler: {e}")
 
     # ── Event-Dispatch ─────────────────────────────────────────────────────────
 
@@ -289,6 +322,12 @@ def _render_icon(btn: dict) -> bytes:
             return load_app_icon(path)
         elif itype == "emoji":
             return make_icon(label, icon.get("emoji", ""), tuple(icon.get("bg", [30, 30, 40])))
+        elif itype == "dante_status":
+            # Status-basiertes Icon für Dante Voice Control
+            from actions import _dante_monitor
+            from icons import make_dante_status_icon
+            status = _dante_monitor.get_status()
+            return make_dante_status_icon(status)
         else:
             return make_icon(label, bg=tuple(icon.get("bg", [30, 30, 40])))
     except Exception:

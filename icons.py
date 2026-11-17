@@ -221,3 +221,71 @@ def make_icon(label: str, symbol: str = "", bg: tuple = (30, 30, 40),
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
+
+
+# ── Dante Voice Status Icons ──────────────────────────────────────────────────────
+def make_dante_status_icon(status: str, for_device: bool = True) -> bytes:
+    """
+    Erzeugt JPEG-Icon für Dante Voice Control Button basierend auf Status.
+    Design: dunkler Hintergrund + Farbkreis mit radialem Gradient + Label darunter.
+    """
+    status_config = {
+        "READY":        {"color": (0, 190, 70),    "label": "READY"},
+        "REC":          {"color": (220, 60,  60),  "label": "REC"},
+        "PROCESSING":   {"color": (220, 150,  40), "label": "…"},
+        "ERROR":        {"color": (140, 30,   30), "label": "✗"},
+        "DISCONNECTED": {"color": (110, 110, 110), "label": "—"},
+    }
+
+    cfg_s  = status_config.get(status, status_config["DISCONNECTED"])
+    color  = cfg_s["color"]
+    label  = cfg_s["label"]
+
+    size   = ICON_SIZE
+    bg     = _BG_DARK
+    img    = Image.new("RGB", (size, size), bg)
+    draw   = ImageDraw.Draw(img)
+
+    # Radial-Gradient-Kreis: helles Zentrum → dunkler Rand
+    cx, cy  = size // 2, size // 2 - 6
+    r_outer = 26
+    steps   = r_outer
+    for i in range(steps, 0, -1):
+        t   = i / steps                         # 1.0 = Rand, 0.0 = Zentrum
+        # Zentrum: aufgehellt; Rand: leicht abgedunkelt
+        bright = 1.0 + 0.45 * (1 - t)          # 1.45 → 1.0
+        dark   = 0.55 + 0.45 * (1 - t)         # 0.55 → 1.0  (nur Rand dunkler)
+        factor = bright * (1 - t) + dark * t
+        rc = tuple(min(255, int(c * factor)) for c in color)
+        draw.ellipse(
+            [cx - i, cy - i, cx + i, cy + i],
+            fill=rc
+        )
+
+    # Kleiner Glanz-Fleck oben-links im Kreis
+    glare_r = max(4, r_outer // 3)
+    gx, gy  = cx - r_outer // 3, cy - r_outer // 3
+    glare_color = tuple(min(255, int(c * 1.7)) for c in color)
+    glare = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    gd    = ImageDraw.Draw(glare)
+    gd.ellipse([gx - glare_r, gy - glare_r, gx + glare_r, gy + glare_r],
+               fill=(*glare_color, 80))
+    img.paste(Image.new("RGB", (size, size), bg), mask=Image.new("L", (size, size), 0))
+    img   = img.convert("RGBA")
+    img.alpha_composite(glare)
+    img   = img.convert("RGB")
+    draw  = ImageDraw.Draw(img)
+
+    # Label darunter
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 11)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((cx, size - 9), label, font=font, fill=(210, 210, 210), anchor="mm")
+
+    if for_device:
+        img = img.rotate(-90, expand=False)
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()

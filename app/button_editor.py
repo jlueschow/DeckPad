@@ -33,10 +33,11 @@ ACTION_TYPES = [
 ]
 
 ICON_TYPES = [
-    ("text",   "Text-Label"),
-    ("emoji",  "Emoji + Text"),
-    ("app",    "App-Icon"),
-    ("file",   "Bilddatei"),
+    ("text",         "Text-Label"),
+    ("emoji",        "Emoji + Text"),
+    ("app",          "App-Icon"),
+    ("file",         "Bilddatei"),
+    ("dante_status", "Dante Status (automatisch)"),
 ]
 
 KNOB_ACTION_TYPES = [
@@ -1030,6 +1031,8 @@ class ButtonEditorDialog(QDialog):
             data["icon"] = {"type": "app", "path": self._app_path_edit.text()}
         elif itype_key == "file":
             data["icon"] = {"type": "file", "path": self._file_path_edit.text()}
+        elif itype_key == "dante_status":
+            data["icon"] = {"type": "dante_status"}
         else:
             data["icon"] = {"type": "text"}
 
