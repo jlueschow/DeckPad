@@ -1,5 +1,15 @@
 # DeckPad — Projektkontext für Claude
 
+## Ablage und Sicherung (seit 17.11.2026)
+
+Das Projekt liegt lokal unter `/Users/johannesluschow/Developer/Privat/DeckPad/` (Git `main`, Remote `origin` = öffentliches GitHub-Repo,
+Freeware, bewusst öffentlich). Pushen nur auf ausdrückliche Anweisung. Sicherung: täglich Git-Bundle nach `kDrive/Git-Backups/DeckPad.bundle`
+und ein **verschlüsseltes** Backup der nicht eingecheckten Daten (Konfiguration mit DDM-Schlüssel, Seiten-Bibliothek, Icons, Hersteller-Profile)
+nach `kDrive/Daten-Backups/DeckPad/`. Konzept: Vault `05 Ressourcen/Claude Code/Backup-Konzept – Programme und Daten (Stand 17.11.2026).md`.
+Die laufende App (`/Applications/DeckPad.app`) speichert ihre Daten in `~/Library/Application Support/DeckPad/`, unabhängig vom Projektordner.
+Der alte kDrive-Ordner heißt `ALT_DeckPad_UMGEZOGEN-17-11-2026`.
+
+
 ## Vault – Single Source of Truth
 
 Das gesamte Projektwissen lebt im Obsidian Vault. Claude Code liest und schreibt dort direkt.
@@ -123,7 +133,7 @@ Tasks entstanden/geändert:
 - [todo/in_progress/done] Task-Name
 ```
 
-→ **Claudian synchronisiert automatisch** in [[03 Projekte/Privat/DeckPad – Dante Voice Control Integration]]
+→ **Claudian synchronisiert automatisch** in [[03 Projekte/Privat/DeckPad/DeckPad]]
 
 Einfach aufzählen, die Automation macht den Rest.
 
@@ -132,7 +142,7 @@ Einfach aufzählen, die Automation macht den Rest.
 ## Automatische Task-Status-Prüfung
 
 ### Beim Session-Start (automatisch)
-1. Lese die Vault-Projektdatei: `[[03 Projekte/Privat/DeckPad – Dante Voice Control Integration]]`
+1. Lese die Vault-Projektdatei: `[[03 Projekte/Privat/DeckPad/DeckPad]]`
 2. Parse die `tasks:` Array
 3. Rapportiere: "Aktuelle Tasks im Dashboard:"
    ```
@@ -215,3 +225,22 @@ Task-Status-Änderungen:
 cd "/Users/johannesluschow/kDrive/01 Eigene Programme/DeckPad"
 python3 app_main.py
 ```
+
+## Prüfpflicht vor „fertig" (seit 09.10.2026)
+
+Vor jeder Fertigmeldung nach Code-Änderungen `./verify.sh` ausführen und die Ausgabe zeigen.
+Geprüft werden Syntax, Farb-Emoji (macOS-Bus-Error), Imports und – falls möglich – ein Starttest.
+
+- „Fertig" nur bei `VERIFY: BESTANDEN` (Exit-Code 0). Bei `FEHLGESCHLAGEN` zuerst beheben.
+- Höchstens 3 Korrekturrunden, danach den Stand mit dem offenen Fehler melden statt weiter zu raten.
+- `verify.sh` nicht abschwächen, um einen Fehler zu umgehen. Änderungen daran nur auf Anweisung.
+- Übersprungene Schritte (`SKIP`) sind keine bestandenen Prüfungen. Sie in der Fertigmeldung nennen.
+- Das Skript ersetzt keinen manuellen Test von Optik und Bedienung.
+
+
+## Vault aktualisieren schließt die Daily Note ein
+
+Wenn Johannes „aktualisiere die Vault“ (o. ä.) sagt, auch die Daily Note des Tages ergänzen:
+`06 Daily Notes/YYYY-MM-DD.md` im Vault-Root `/Users/johannesluschow/kDrive/00 zweites Gehirn Obsidian/Zweites Gehirn/`.
+Einen kurzen Abschnitt für dieses Projekt, Stichpunkte (Ergebnis, Entscheidung, offen), kein Datei- oder Commit-Changelog.
+Gibt es den Abschnitt schon, ergänzen statt doppeln. Regel und Details: `00 Kontext/KI-Regeln/Task-Sync-CC-Vault.md` im Vault.
