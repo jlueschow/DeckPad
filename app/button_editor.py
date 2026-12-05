@@ -48,6 +48,7 @@ KNOB_ACTION_TYPES = [
     ("brightness",     "Bildschirmhelligkeit"),
     ("shortcut_turn",  "Tastenkürzel (CW/CCW)"),
     ("scroll",         "Scrollen"),
+    ("scene_scroll",   "Seiten wechseln (rechts = weiter)"),
     ("none",           "Keine Aktion"),
 ]
 
@@ -1337,7 +1338,13 @@ class KnobEditorDialog(QDialog):
         scr_l.addRow("Geschwindigkeit:", self._scroll_speed)
         self._action_stack.addWidget(scr_w)
 
-        # 4: none
+        # 4: scene_scroll
+        ss_w = QWidget()
+        ss_l = QVBoxLayout(ss_w)
+        ss_l.addWidget(QLabel("Drehen nach rechts: nächste Seite, nach links: vorherige Seite."))
+        self._action_stack.addWidget(ss_w)
+
+        # 5: none
         none_w = QWidget()
         none_l = QVBoxLayout(none_w)
         none_l.addWidget(QLabel("Dieser Knob hat keine Aktion."))
@@ -1595,6 +1602,8 @@ class KnobEditorDialog(QDialog):
                 "axis":  self._scroll_axis.currentData(),
                 "speed": self._scroll_speed.value(),
             }
+        elif atype_key == "scene_scroll":
+            action = {"type": "scene_scroll"}
         else:
             action = None
 

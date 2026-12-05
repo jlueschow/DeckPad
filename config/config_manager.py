@@ -153,11 +153,22 @@ class ConfigManager:
         ]
         for knob in scene["knobs"]:
             knob.setdefault("press_action", None)
+        self._apply_scroll_knob(scene)
         if p.has_nav:
             if not scene.get("nav_buttons"):
                 scene["nav_buttons"] = self._default_nav_buttons()
         else:
             scene["nav_buttons"] = []
+
+    @staticmethod
+    def _apply_scroll_knob(scene: dict):
+        """Belegt den Standard-Seitenregler des Modells, solange er noch frei ist."""
+        n = devices.active().scroll_knob
+        knob = next((k for k in scene.get("knobs", []) if k["index"] == n), None) if n else None
+        if knob and not knob.get("action"):
+            knob["action"] = {"type": "scene_scroll"}
+            if knob.get("label") in ("", "—"):
+                knob["label"] = "Seiten"
 
     def get(self) -> dict:
         if self._config is None:
@@ -388,7 +399,7 @@ class ConfigManager:
 
     def _empty_scene(self, index: int, name: str) -> dict:
         p = devices.active()
-        return {
+        scene = {
             "id": f"scene_{index}",
             "name": name,
             "source_page": None,
@@ -402,6 +413,8 @@ class ConfigManager:
             ],
             "nav_buttons": self._default_nav_buttons() if p.has_nav else [],
         }
+        self._apply_scroll_knob(scene)
+        return scene
 
 
 # Globale Instanz

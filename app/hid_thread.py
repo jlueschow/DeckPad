@@ -304,6 +304,8 @@ class HIDThread(QObject):
 
         elif event.type == EventType.KNOB_TURN:
             log(f"HID ▶ KNOB_TURN  index={event.index}  dir={event.value:+d}")
+            if self._scroll_scenes(event.index, event.value):
+                return
             self.knob_turned.emit(event.index, event.value)
 
         elif event.type == EventType.KNOB_DOWN:
@@ -326,6 +328,17 @@ class HIDThread(QObject):
         self._start_render(self._current_scene)
         self.scene_changed.emit(self._current_scene)
         return True
+
+    def _scroll_scenes(self, knob_index: int, direction: int) -> bool:
+        """Regler mit Aktion "scene_scroll": rechts = nächste, links = vorherige Seite."""
+        scenes = (self._config or {}).get("scenes", [])
+        if self._current_scene >= len(scenes):
+            return False
+        knob = next((k for k in scenes[self._current_scene].get("knobs", [])
+                     if k.get("index") == knob_index), None)
+        if not knob or (knob.get("action") or {}).get("type") != "scene_scroll":
+            return False
+        return self._navigate("scene_next" if direction > 0 else "scene_prev")
 
     def _scene_action_for(self, kind: str, index: int) -> bool:
         """
