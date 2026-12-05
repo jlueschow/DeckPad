@@ -145,7 +145,7 @@ def _load_via_sips(icns_path: str) -> "Image.Image | None":
 
 
 def load_app_icon(path: str, size: int = ICON_SIZE, bg: tuple = _BG_DARK,
-                  for_device: bool = True) -> bytes:
+                  for_device: bool = True, rotation: int = -90) -> bytes:
     """
     Lädt ein Icon aus:
       - einem .app-Bundle  → sucht .icns via Info.plist, Fallback via sips
@@ -181,7 +181,7 @@ def load_app_icon(path: str, size: int = ICON_SIZE, bg: tuple = _BG_DARK,
 
     img = img.resize((size, size), Image.LANCZOS)
     if for_device:
-        img = img.rotate(-90, expand=False)   # 90° CW — LCD-Display sitzt seitlich
+        img = img.rotate(rotation, expand=False)   # je Modell (AKP03E: 90° CW, AKP05: 180°)
 
     background = Image.new("RGB", (size, size), bg)
     background.paste(img, mask=img.split()[3])
@@ -192,31 +192,41 @@ def load_app_icon(path: str, size: int = ICON_SIZE, bg: tuple = _BG_DARK,
 
 
 def make_icon(label: str, symbol: str = "", bg: tuple = (30, 30, 40),
-              for_device: bool = True) -> bytes:
+              for_device: bool = True, size: int = ICON_SIZE, rotation: int = -90) -> bytes:
     """
     Text/Emoji-Fallback wenn kein App-Pfad vorhanden.
     for_device=True  → dreht 90° CW (wie load_app_icon) — Standard für Gerät
     for_device=False → natürliche Orientierung — für UI-Vorschau
     """
-    img  = Image.new("RGB", (ICON_SIZE, ICON_SIZE), bg)
+    k    = size / ICON_SIZE    # Skalierung gegenüber dem 76-px-Layout
+    img  = Image.new("RGB", (size, size), bg)
     draw = ImageDraw.Draw(img)
 
     try:
+        # Apple Color Emoji kennt nur feste Bitmap-Größen (u. a. 160) — daher skalieren wir danach.
         font_sym  = ImageFont.truetype("/System/Library/Fonts/Apple Color Emoji.ttc", 36)
-        font_text = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 12)
+        font_text = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", round(12 * k))
     except Exception:
         font_sym  = ImageFont.load_default()
         font_text = font_sym
 
-    cx = ICON_SIZE // 2
+    cx = size // 2
     if symbol:
-        draw.text((cx, 36), symbol, font=font_sym,  fill=(255, 255, 255), anchor="mm")
-        draw.text((cx, ICON_SIZE - 8), label, font=font_text, fill=(200, 200, 200), anchor="mm")
+        if k != 1:
+            # Symbol im 76-px-Layout zeichnen und passend vergrößern
+            sym_img = Image.new("RGBA", (ICON_SIZE, ICON_SIZE), (0, 0, 0, 0))
+            ImageDraw.Draw(sym_img).text((ICON_SIZE // 2, 36), symbol, font=font_sym,
+                                         fill=(255, 255, 255), anchor="mm")
+            sym_img = sym_img.resize((size, size), Image.LANCZOS)
+            img.paste(sym_img, mask=sym_img.split()[3])
+        else:
+            draw.text((cx, 36), symbol, font=font_sym, fill=(255, 255, 255), anchor="mm")
+        draw.text((cx, size - round(8 * k)), label, font=font_text, fill=(200, 200, 200), anchor="mm")
     else:
         draw.text((cx, cx), label, font=font_text, fill=(255, 255, 255), anchor="mm")
 
     if for_device:
-        img = img.rotate(-90, expand=False)   # 90° CW — LCD-Display sitzt seitlich
+        img = img.rotate(rotation, expand=False)   # je Modell (AKP03E: 90° CW, AKP05: 180°)
 
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
@@ -224,7 +234,8 @@ def make_icon(label: str, symbol: str = "", bg: tuple = (30, 30, 40),
 
 
 # ── Dante Voice Status Icons ──────────────────────────────────────────────────────
-def make_dante_status_icon(status: str, for_device: bool = True) -> bytes:
+def make_dante_status_icon(status: str, for_device: bool = True,
+                           size: int = ICON_SIZE, rotation: int = -90) -> bytes:
     """
     Erzeugt JPEG-Icon für Dante Voice Control Button basierend auf Status.
     Design: dunkler Hintergrund + Farbkreis mit radialem Gradient + Label darunter.
@@ -241,14 +252,14 @@ def make_dante_status_icon(status: str, for_device: bool = True) -> bytes:
     color  = cfg_s["color"]
     label  = cfg_s["label"]
 
-    size   = ICON_SIZE
     bg     = _BG_DARK
+    k      = size / ICON_SIZE
     img    = Image.new("RGB", (size, size), bg)
     draw   = ImageDraw.Draw(img)
 
     # Radial-Gradient-Kreis: helles Zentrum → dunkler Rand
-    cx, cy  = size // 2, size // 2 - 6
-    r_outer = 26
+    cx, cy  = size // 2, size // 2 - round(6 * k)
+    r_outer = round(26 * k)
     steps   = r_outer
     for i in range(steps, 0, -1):
         t   = i / steps                         # 1.0 = Rand, 0.0 = Zentrum
@@ -278,13 +289,13 @@ def make_dante_status_icon(status: str, for_device: bool = True) -> bytes:
 
     # Label darunter
     try:
-        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 11)
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", round(11 * k))
     except Exception:
         font = ImageFont.load_default()
-    draw.text((cx, size - 9), label, font=font, fill=(210, 210, 210), anchor="mm")
+    draw.text((cx, size - round(9 * k)), label, font=font, fill=(210, 210, 210), anchor="mm")
 
     if for_device:
-        img = img.rotate(-90, expand=False)
+        img = img.rotate(rotation, expand=False)
 
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)

@@ -118,6 +118,14 @@ class AKP03E:
             self._dev.close()
             self._dev = None
 
+    def read_event(self) -> Optional[Event]:
+        """Nicht blockierend: nächstes Event oder None."""
+        data = self._dev.read(PACKET_SIZE)
+        return _parse(bytes(data)) if data else None
+
+    def keep_alive_if_due(self):
+        """Der AKP03E braucht keinen Keep-Alive."""
+
     def __enter__(self):
         self.connect()
         return self

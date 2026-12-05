@@ -23,8 +23,9 @@ import sys, os, time, threading, queue
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from akp03e import AKP03E, EventType, Event, INPUT_SIZE, _parse
-from icons import load_app_icon, make_icon, ICON_SIZE
+import devices
+from akp03e import EventType, Event
+from icons import load_app_icon, make_icon
 from config.config_manager import cfg
 from log_sink import log
 import actions
@@ -43,10 +44,12 @@ class HIDThread(QObject):
     disconnected         = Signal()
     status_message       = Signal(str)
     open_config_requested = Signal()        # Nav-Button → Einstellungen öffnen
+    device_changed       = Signal(str)      # Profil-ID des jetzt aktiven Modells
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._device  = AKP03E()
+        self._device  = None            # Treiber des verbundenen Modells
+        self._profile = devices.active()
         self._running = False
         self._connected = False
         self._current_scene = 0
@@ -89,10 +92,15 @@ class HIDThread(QObject):
         self._poll_timer.stop()
         self._reconnect_timer.stop()
         self._dante_status_timer.stop()  # Dante-Status-Polling stoppen
-        try:
-            self._device.disconnect()
-        except Exception:
-            pass
+        self._close_device()
+
+    def _close_device(self):
+        if self._device:
+            try:
+                self._device.disconnect()
+            except Exception:
+                pass
+        self._device = None
 
     def wait(self, msecs: int = 2000):
         """Kompatibilitäts-Stub (kein Background-Thread mehr)."""
@@ -113,6 +121,35 @@ class HIDThread(QObject):
         """Startet asynchrones Icon-Rendern; Upload auf Main-Thread wenn fertig."""
         self._start_render(scene_index)
 
+    def set_device_mode(self, mode: str):
+        """
+        Modellwahl aus der UI: "auto" oder eine Profil-ID. Trennt das Gerät und verbindet neu;
+        bei fester Wahl wird die Konfiguration des Modells auch ohne Gerät geladen (Offline-Bearbeitung).
+        """
+        cfg.set_device_mode(mode)
+        self._poll_timer.stop()
+        self._reconnect_timer.stop()
+        was_connected = self._connected
+        self._close_device()
+        self._connected = False
+        if was_connected:
+            self.disconnected.emit()
+        if mode != devices.MODE_AUTO:
+            self._activate_profile(devices.get(mode))
+        if self._running:
+            QTimer.singleShot(0, self._try_connect)
+
+    def _activate_profile(self, profile: devices.DeviceProfile):
+        """Stellt Konfiguration und Layout auf das Modell um (falls nötig)."""
+        changed = profile.id != cfg.get().get("device")
+        if changed:
+            cfg.set_device(profile.id)
+        self._profile = profile
+        self._config = cfg.get()
+        self._current_scene = self._config.get("active_scene", 0)
+        if changed:
+            self.device_changed.emit(profile.id)
+
     def set_brightness_now(self, value: int):
         """Helligkeit sofort setzen (Main-Thread, HID-Write)."""
         if self._connected:
@@ -128,17 +165,35 @@ class HIDThread(QObject):
             return
         try:
             self._config = cfg.get()
+            mode = self._config.get("device_mode", devices.MODE_AUTO)
+            if mode == devices.MODE_AUTO:
+                # Zuletzt benutztes Modell zuerst prüfen
+                last = devices.get(self._config.get("device", devices.DEFAULT_ID))
+                candidates = [last] + [p for p in devices.PROFILES.values() if p is not last]
+            else:
+                candidates = [devices.get(mode)]
+            profile = devices.detect(candidates)
+            if profile is None:
+                names = " / ".join(p.name for p in candidates)
+                raise RuntimeError(f"{names} nicht gefunden")
+            self._activate_profile(profile)
+            self._close_device()
+            self._device = profile.make_driver()
             # ── HIDAPI-Connect auf Main-Thread (IOKit-safe!) ──
+            brightness = self._config.get("brightness", 80)
+            if hasattr(self._device, "_brightness"):
+                self._device._brightness = brightness
             self._device.connect()
             brightness = self._config.get("brightness", 80)
             self._device.set_brightness(brightness)
             self._connected = True
             self.connected.emit()
-            self.status_message.emit("Gerät verbunden")
+            self.status_message.emit(f"{profile.name} verbunden")
             # Icons rendern (Background), Upload via _tick() (Main-Thread)
             self._start_render(self._config.get("active_scene", 0))
             self._poll_timer.start()
         except Exception as e:
+            self._close_device()
             self.status_message.emit(f"Verbindungsfehler: {e}")
             self.disconnected.emit()
             if self._running:
@@ -174,19 +229,21 @@ class HIDThread(QObject):
 
         # ── 2. HID-Lesen (non-blocking, gibt [] zurück wenn keine Daten) ─────
         try:
-            data = self._device._dev.read(INPUT_SIZE)
-            if data:
-                event = _parse(bytes(data))
-                if event:
-                    self._dispatch_event(event)
+            self._device.keep_alive_if_due()
+            event = self._device.read_event()
+            if event:
+                self._dispatch_event(event)
         except Exception as e:
             self._on_hid_error(e)
 
     def _on_hid_error(self, exc: Exception):
         self._poll_timer.stop()
         self._connected = False
+        self._close_device()
         self.status_message.emit(f"Verbindungsfehler: {exc}")
         self.disconnected.emit()
+        if self._running:
+            self._reconnect_timer.start()   # Gerät wieder einstecken oder anderes Modell anschließen
 
     # ── Dante Voice Status-Polling (500-ms-Tick) ────────────────────────────────
     def _check_dante_status(self):
@@ -222,6 +279,8 @@ class HIDThread(QObject):
     def _dispatch_event(self, event: Event):
         if event.type == EventType.BUTTON_DOWN:
             log(f"HID ▶ BUTTON_DOWN  index={event.index}")
+            if self._scene_action_for("buttons", event.index):
+                return   # Szenenwechsel auf einer LCD-Taste (z. B. AKP05 ohne Navigationstasten)
             self.button_pressed.emit(event.index)
 
         elif event.type == EventType.SCENE_DOWN:
@@ -236,18 +295,8 @@ class HIDThread(QObject):
                 # Konfigurierte Aktion — Fallback auf Standard-Szenennavigation
                 action = nav_btn.get("action") or {"type": f"scene_{nav_id}"}
                 atype  = action.get("type", f"scene_{nav_id}")
-                if atype == "scene_prev":
-                    self._current_scene = (self._current_scene - 1) % n
-                    self._start_render(self._current_scene)
-                    self.scene_changed.emit(self._current_scene)
-                elif atype == "scene_home":
-                    self._current_scene = 0
-                    self._start_render(self._current_scene)
-                    self.scene_changed.emit(self._current_scene)
-                elif atype == "scene_next":
-                    self._current_scene = (self._current_scene + 1) % n
-                    self._start_render(self._current_scene)
-                    self.scene_changed.emit(self._current_scene)
+                if self._navigate(atype):
+                    pass
                 elif atype == "open_config":
                     self.open_config_requested.emit()
                 else:
@@ -259,7 +308,38 @@ class HIDThread(QObject):
 
         elif event.type == EventType.KNOB_DOWN:
             log(f"HID ▶ KNOB_DOWN  index={event.index}")
+            if self._scene_action_for("knobs", event.index):
+                return
             self.knob_pressed.emit(event.index)
+
+    def _navigate(self, atype: str) -> bool:
+        """Führt scene_prev / scene_home / scene_next aus. True, wenn atype ein Szenenwechsel war."""
+        n = len((self._config or {}).get("scenes", []))
+        if n == 0 or atype not in ("scene_prev", "scene_home", "scene_next"):
+            return False
+        if atype == "scene_prev":
+            self._current_scene = (self._current_scene - 1) % n
+        elif atype == "scene_home":
+            self._current_scene = 0
+        else:
+            self._current_scene = (self._current_scene + 1) % n
+        self._start_render(self._current_scene)
+        self.scene_changed.emit(self._current_scene)
+        return True
+
+    def _scene_action_for(self, kind: str, index: int) -> bool:
+        """
+        Prüft, ob die Taste (kind="buttons") bzw. der Regler-Druck (kind="knobs") einen Szenenwechsel
+        auslöst, und führt ihn aus. Regler verwenden dafür press_action, Tasten action.
+        """
+        scenes = (self._config or {}).get("scenes", [])
+        if self._current_scene >= len(scenes):
+            return False
+        item = next((i for i in scenes[self._current_scene].get(kind, []) if i.get("index") == index), None)
+        if not item:
+            return False
+        action = item.get("action") if kind == "buttons" else item.get("press_action")
+        return bool(action) and self._navigate(action.get("type", ""))
 
     # ── Async Icon-Rendering ───────────────────────────────────────────────────
 
@@ -280,16 +360,18 @@ class HIDThread(QObject):
         gen = self._render_gen
         buttons = list(scenes[scene_index].get("buttons", []))
         render_q = self._render_queue
+        profile  = self._profile
 
         def _render_worker():
             """Rein in Pillow — kein HIDAPI, kein Quartz, thread-sicher."""
             rendered = []
             for btn in buttons:
                 try:
-                    jpeg = _render_icon(btn)
+                    jpeg = _render_icon(btn, profile)
                 except Exception:
                     try:
-                        jpeg = make_icon(btn.get("label", ""))
+                        jpeg = make_icon(btn.get("label", ""), size=profile.icon_size,
+                                         rotation=profile.icon_rotation)
                     except Exception:
                         jpeg = b""
                 rendered.append((btn["index"], jpeg))
@@ -308,30 +390,32 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-def _render_icon(btn: dict) -> bytes:
+def _render_icon(btn: dict, profile: "devices.DeviceProfile") -> bytes:
+    size, rot = profile.icon_size, profile.icon_rotation
     icon  = btn.get("icon") or {}
     itype = icon.get("type", "text")
     label = btn.get("label", "")
     try:
         if itype == "app":
-            return load_app_icon(icon["path"])
+            return load_app_icon(icon["path"], size=size, rotation=rot)
         elif itype == "file":
             path = icon["path"]
             if not os.path.isabs(path):
                 path = os.path.join(BASE_DIR, path)
-            return load_app_icon(path)
+            return load_app_icon(path, size=size, rotation=rot)
         elif itype == "emoji":
-            return make_icon(label, icon.get("emoji", ""), tuple(icon.get("bg", [30, 30, 40])))
+            return make_icon(label, icon.get("emoji", ""), tuple(icon.get("bg", [30, 30, 40])),
+                             size=size, rotation=rot)
         elif itype == "dante_status":
             # Status-basiertes Icon für Dante Voice Control
             from actions import _dante_monitor
             from icons import make_dante_status_icon
             status = _dante_monitor.get_status()
-            return make_dante_status_icon(status)
+            return make_dante_status_icon(status, size=size, rotation=rot)
         else:
-            return make_icon(label, bg=tuple(icon.get("bg", [30, 30, 40])))
+            return make_icon(label, bg=tuple(icon.get("bg", [30, 30, 40])), size=size, rotation=rot)
     except Exception:
-        return make_icon(label)
+        return make_icon(label, size=size, rotation=rot)
 
 
 # ── Aktionen (werden von menu_bar.py auf dem Main-Thread ausgeführt) ──────────

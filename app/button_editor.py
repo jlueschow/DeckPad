@@ -29,6 +29,9 @@ ACTION_TYPES = [
     ("dante_route",           "Dante Routing"),
     ("dante_voice_toggle",    "Dante Voice Control"),
     ("open_config",           "Einstellungen öffnen"),
+    ("scene_prev",            "Vorherige Szene"),
+    ("scene_next",            "Nächste Szene"),
+    ("scene_home",            "Erste Szene (Home)"),
     ("none",                  "Keine Aktion"),
 ]
 
@@ -55,6 +58,9 @@ KNOB_PRESS_ACTION_TYPES = [
     ("open_app",    "App öffnen"),
     ("open_url",    "URL öffnen"),
     ("shell",       "Terminal-Befehl"),
+    ("scene_prev",  "Vorherige Szene"),
+    ("scene_next",  "Nächste Szene"),
+    ("scene_home",  "Erste Szene (Home)"),
     ("none",        "Keine Aktion"),
 ]
 
@@ -401,14 +407,30 @@ class ButtonEditorDialog(QDialog):
         self._dante_loader:     _DanteDeviceLoader | None = None
         self._dante_route_rows: list = []   # [{"rx_dev":CB,"rx_ch":CB,"tx_dev":CB,"tx_ch":CB,"widget":QWidget}]
 
-        # 5: open_config
+        # 5: dante_voice_toggle (vorher fehlte das Widget → alle folgenden Typen waren um 1 verschoben)
+        voice_w = QWidget()
+        voice_l = QVBoxLayout(voice_w)
+        voice_l.setContentsMargins(0, 4, 0, 4)
+        voice_l.addWidget(QLabel("Startet bzw. stoppt die Dante-Voice-Control-Aufnahme."))
+        self._action_stack.addWidget(voice_w)
+
+        # 6: open_config
         cfg_w = QWidget()
         cfg_l = QVBoxLayout(cfg_w)
         cfg_l.setContentsMargins(0, 4, 0, 4)
         cfg_l.addWidget(QLabel("Öffnet das Konfigurationsfenster der App."))
         self._action_stack.addWidget(cfg_w)
 
-        # 6: none
+        # 7–9: Szenenwechsel (prev, next, home)
+        for _txt in ("Wechselt zur vorherigen Szene.", "Wechselt zur nächsten Szene.",
+                     "Springt zur ersten Szene."):
+            sw_w = QWidget()
+            sw_l = QVBoxLayout(sw_w)
+            sw_l.setContentsMargins(0, 4, 0, 4)
+            sw_l.addWidget(QLabel(_txt))
+            self._action_stack.addWidget(sw_w)
+
+        # 10: none
         none_w = QWidget()
         none_l = QVBoxLayout(none_w)
         none_l.setContentsMargins(0, 4, 0, 4)
@@ -1066,6 +1088,8 @@ class ButtonEditorDialog(QDialog):
             data["action"] = {"type": "dante_voice_toggle"}
         elif atype_key == "open_config":
             data["action"] = {"type": "open_config"}
+        elif atype_key in ("scene_prev", "scene_next", "scene_home"):
+            data["action"] = {"type": atype_key}
         else:
             data["action"] = None
 
@@ -1380,7 +1404,15 @@ class KnobEditorDialog(QDialog):
         ps_sh_l.addRow("Befehl:", self._press_shell)
         self._press_stack.addWidget(ps_sh)
 
-        # 5: none
+        # 5–7: Szenenwechsel (prev, next, home)
+        for _txt in ("Wechselt zur vorherigen Szene.", "Wechselt zur nächsten Szene.",
+                     "Springt zur ersten Szene."):
+            ps_sw = QWidget()
+            ps_sw_l = QVBoxLayout(ps_sw)
+            ps_sw_l.addWidget(QLabel(_txt))
+            self._press_stack.addWidget(ps_sw)
+
+        # 8: none
         ps_none = QWidget()
         ps_none_l = QVBoxLayout(ps_none)
         ps_none_l.addWidget(QLabel("Kein Druck-Ereignis konfiguriert."))
@@ -1586,6 +1618,8 @@ class KnobEditorDialog(QDialog):
             press_action = {"type": "open_url", "url": self._press_url.text()}
         elif ptype_key == "shell":
             press_action = {"type": "shell", "command": self._press_shell.text()}
+        elif ptype_key in ("scene_prev", "scene_next", "scene_home"):
+            press_action = {"type": ptype_key}
         else:
             press_action = None
 

@@ -17,6 +17,7 @@ from PySide6.QtCore import Signal, Qt, QSize, QEvent, QMimeData
 from PySide6.QtGui import QPixmap, QFont, QTransform, QPainter, QColor, QDrag
 
 from icons import make_icon, load_app_icon
+import devices
 
 BASE_DIR     = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOT_W       = 88
@@ -484,8 +485,10 @@ class SceneWidget(QWidget):
     rename_requested          = Signal()
     save_to_library_requested = Signal()
 
-    def __init__(self, scene_data: dict, parent=None, show_scene_actions: bool = True):
+    def __init__(self, scene_data: dict, parent=None, show_scene_actions: bool = True,
+                 profile: "devices.DeviceProfile | None" = None):
         super().__init__(parent)
+        self._profile            = profile or devices.active()
         self._scene              = scene_data
         self._btn_slots          = {}
         self._knob_slots         = {}
@@ -547,9 +550,10 @@ class SceneWidget(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
 
         buttons = {b["index"]: b for b in self._scene.get("buttons", [])}
-        for row in range(2):
-            for col in range(3):
-                idx  = row * 3 + col + 1
+        prof = self._profile
+        for row in range(prof.key_rows):
+            for col in range(prof.key_cols):
+                idx  = row * prof.key_cols + col + 1
                 data = buttons.get(idx, {"index": idx, "label": "",
                                          "icon": None, "action": None})
                 slot = ButtonSlot(data)
@@ -562,13 +566,30 @@ class SceneWidget(QWidget):
 
         left_col.addLayout(grid)
 
+        # Geräte ohne eigene Nav-Tasten (AKP05): Regler in einer Reihe unter dem Tasten-Raster
+        if not prof.has_nav:
+            knob_row = QHBoxLayout()
+            knob_row.setSpacing(10)
+            knob_row.setContentsMargins(0, 8, 0, 0)
+            knob_row.addStretch(1)
+            knobs_all = {k["index"]: k for k in self._scene.get("knobs", [])}
+            for idx in range(1, prof.knobs + 1):
+                data = knobs_all.get(idx, {"index": idx, "label": "—", "action": None})
+                slot = KnobSlot(data, diameter=KNOB_D_LARGE)
+                slot.clicked_edit.connect(lambda d, i=idx: self.knob_edit_requested.emit(i, d))
+                slot.swap_requested.connect(self.knobs_swapped)
+                self._knob_slots[idx] = slot
+                knob_row.addWidget(slot, 0, Qt.AlignmentFlag.AlignCenter)
+            knob_row.addStretch(1)
+            left_col.addLayout(knob_row)
+
         # Nav-Buttons-Zeile (◀ Home ▶)
         nav_row = QHBoxLayout()
         nav_row.setSpacing(8)
         nav_row.setContentsMargins(0, 0, 0, 0)
 
         nav_buttons = {b["id"]: b for b in self._scene.get("nav_buttons", [])}
-        for nav_id in ("prev", "home", "next"):
+        for nav_id in (("prev", "home", "next") if prof.has_nav else ()):
             data = nav_buttons.get(nav_id, {
                 "id": nav_id,
                 "label": _NAV_LABELS.get(nav_id, nav_id),
@@ -581,7 +602,8 @@ class SceneWidget(QWidget):
             self._nav_slots[nav_id] = slot
             nav_row.addWidget(slot)
 
-        left_col.addLayout(nav_row)
+        if prof.has_nav:
+            left_col.addLayout(nav_row)
         frame_layout.addLayout(left_col)
 
         # ── Rechte Spalte: 1 großer Knob oben + 2 kleine unten ───────────────
@@ -599,8 +621,9 @@ class SceneWidget(QWidget):
             lambda d: self.knob_edit_requested.emit(1, d)
         )
         large_knob.swap_requested.connect(self.knobs_swapped)
-        self._knob_slots[1] = large_knob
-        right_col.addWidget(large_knob, 0, Qt.AlignmentFlag.AlignCenter)
+        if prof.has_nav:
+            self._knob_slots[1] = large_knob
+            right_col.addWidget(large_knob, 0, Qt.AlignmentFlag.AlignCenter)
 
         # Flexibler Zwischenraum (analog Abstand Grid ↔ Nav in linker Spalte)
         right_col.addStretch(1)
@@ -610,7 +633,7 @@ class SceneWidget(QWidget):
         small_row.setSpacing(10)
         small_row.setContentsMargins(0, 0, 0, 0)
 
-        for idx in (2, 3):
+        for idx in ((2, 3) if prof.has_nav else ()):
             data = knobs.get(idx, {"index": idx, "label": "—", "action": None})
             slot = KnobSlot(data, diameter=KNOB_D_SMALL)
             slot.clicked_edit.connect(
@@ -621,7 +644,8 @@ class SceneWidget(QWidget):
             small_row.addWidget(slot, 0, Qt.AlignmentFlag.AlignCenter)
 
         right_col.addLayout(small_row)
-        frame_layout.addLayout(right_col)
+        if prof.has_nav:
+            frame_layout.addLayout(right_col)
 
         # Frame in eigene Zeile — Trailing-Stretch verhindert Dehnung auf Fensterbreite
         frame_row = QHBoxLayout()

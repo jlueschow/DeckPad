@@ -12,6 +12,8 @@ import os
 import sys
 import copy
 
+import devices
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # ── Pfade je nach Laufzeitumgebung ────────────────────────────────────────────
@@ -75,14 +77,16 @@ class ConfigManager:
                 self._config = json.load(f)
         else:
             self._config = self._default_config()
-        # Migration: nav_buttons in bestehende Szenen einfügen falls fehlend
+        # Mehrgeräte-Konfiguration: Top-Level (scenes, active_scene, brightness) gehört immer zum
+        # aktiven Gerät "device"; die Daten der anderen Modelle liegen in "device_data".
+        self._config.setdefault("device", devices.DEFAULT_ID)
+        self._config.setdefault("device_mode", devices.MODE_AUTO)
+        self._config.setdefault("device_data", {})
+        if self._config["device"] not in devices.PROFILES:
+            self._config["device"] = devices.DEFAULT_ID
+        devices.set_active(self._config["device"])
         for scene in self._config.get("scenes", []):
-            if "nav_buttons" not in scene:
-                scene["nav_buttons"] = self._default_nav_buttons()
-            # Migration: press_action in bestehende Knobs einfügen falls fehlend
-            for knob in scene.get("knobs", []):
-                if "press_action" not in knob:
-                    knob["press_action"] = None
+            self._fit_scene(scene)
         # Migration: dante-Konfiguration einfügen falls fehlend
         if "dante" not in self._config:
             self._config["dante"] = {"host": "", "api_key": ""}
@@ -94,6 +98,66 @@ class ConfigManager:
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(self._config, f, indent=2, ensure_ascii=False)
+
+    # ── Mehrere Geräte ────────────────────────────────────────────────────────
+
+    def set_device(self, profile_id: str):
+        """
+        Schaltet auf die Konfiguration eines anderen Modells um. Szenen, aktive Szene und
+        Helligkeit des bisherigen Modells werden abgelegt, die des neuen geladen (bzw. neu angelegt).
+        """
+        config = self.get()
+        if profile_id not in devices.PROFILES or profile_id == config["device"]:
+            return
+        store = config["device_data"]
+        store[config["device"]] = {
+            "scenes":       config.get("scenes", []),
+            "active_scene": config.get("active_scene", 0),
+            "brightness":   config.get("brightness", 80),
+        }
+        new = store.pop(profile_id, None)
+        config["device"] = profile_id
+        devices.set_active(profile_id)
+        if new is None:
+            new = {
+                "scenes": [self._empty_scene(i, f"Szene {i + 1}") for i in range(3)],
+                "active_scene": 0,
+                "brightness": config.get("brightness", 80),
+            }
+        config["scenes"]       = new["scenes"]
+        config["active_scene"] = min(new.get("active_scene", 0), max(len(new["scenes"]) - 1, 0))
+        config["brightness"]   = new.get("brightness", 80)
+        for scene in config["scenes"]:
+            self._fit_scene(scene)
+        self.save()
+
+    def set_device_mode(self, mode: str):
+        """"auto" oder eine Profil-ID."""
+        if mode != devices.MODE_AUTO and mode not in devices.PROFILES:
+            mode = devices.MODE_AUTO
+        self.get()["device_mode"] = mode
+        self.save()
+
+    def _fit_scene(self, scene: dict):
+        """Passt eine Szene an das Layout des aktiven Modells an (auffüllen / abschneiden)."""
+        p = devices.active()
+        buttons = {b["index"]: b for b in scene.get("buttons", []) if isinstance(b, dict)}
+        scene["buttons"] = [
+            buttons.get(i, {"index": i, "label": "", "icon": None, "action": None})
+            for i in range(1, p.key_count + 1)
+        ]
+        knobs = {k["index"]: k for k in scene.get("knobs", []) if isinstance(k, dict)}
+        scene["knobs"] = [
+            knobs.get(i, {"index": i, "label": "—", "action": None, "press_action": None})
+            for i in range(1, p.knobs + 1)
+        ]
+        for knob in scene["knobs"]:
+            knob.setdefault("press_action", None)
+        if p.has_nav:
+            if not scene.get("nav_buttons"):
+                scene["nav_buttons"] = self._default_nav_buttons()
+        else:
+            scene["nav_buttons"] = []
 
     def get(self) -> dict:
         if self._config is None:
@@ -196,6 +260,7 @@ class ConfigManager:
             scene = copy.deepcopy(page)
             scene["id"] = f"scene_{scene_index}"
             scene["source_page"] = page_id
+            self._fit_scene(scene)
             self.get()["scenes"][scene_index] = scene
             self.save()
 
@@ -301,6 +366,9 @@ class ConfigManager:
     def _default_config(self) -> dict:
         return {
             "version": "1.0",
+            "device": devices.DEFAULT_ID,
+            "device_mode": devices.MODE_AUTO,
+            "device_data": {},
             "brightness": 80,
             "active_scene": 0,
             "dante": {"host": "", "api_key": ""},
@@ -319,19 +387,20 @@ class ConfigManager:
         ]
 
     def _empty_scene(self, index: int, name: str) -> dict:
+        p = devices.active()
         return {
             "id": f"scene_{index}",
             "name": name,
             "source_page": None,
             "buttons": [
                 {"index": i, "label": "", "icon": None, "action": None}
-                for i in range(1, 7)
+                for i in range(1, p.key_count + 1)
             ],
             "knobs": [
                 {"index": i, "label": "—", "action": None, "press_action": None}
-                for i in range(1, 4)
+                for i in range(1, p.knobs + 1)
             ],
-            "nav_buttons": self._default_nav_buttons(),
+            "nav_buttons": self._default_nav_buttons() if p.has_nav else [],
         }
 
 

@@ -60,6 +60,8 @@ a = Analysis(
         "actions",
         "icons",
         "akp03e",
+        "akp05",
+        "devices",
         # PIL
         "PIL.Image",
         "PIL.ImageDraw",

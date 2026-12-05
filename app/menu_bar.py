@@ -95,7 +95,7 @@ class MenuBarApp(QObject):
 
     def _setup_tray(self):
         self._tray = QSystemTrayIcon(_make_tray_icon())
-        self._tray.setToolTip("AKP03E Konfiguration")
+        self._tray.setToolTip("DeckPad")
         # Kein activated-Handler: auf macOS zeigt das Icon immer das Kontextmenü.
         # "Konfigurieren…" im Menü ist der korrekte Weg.
         self._tray.setVisible(True)
@@ -186,6 +186,9 @@ class MenuBarApp(QObject):
         self._config_window = ConfigWindow()
         self._config_window.scene_changed.connect(self._on_scene_changed_from_ui)
         self._config_window.brightness_changed.connect(self._on_brightness_from_ui)
+        self._config_window.device_mode_changed.connect(self._on_device_mode_from_ui)
+        if self._hid_thread:
+            self._config_window.set_hid_thread(self._hid_thread)
 
     # ── HID-Thread ─────────────────────────────────────────────────────────────
 
@@ -202,6 +205,7 @@ class MenuBarApp(QObject):
         self._hid_thread.knob_turned.connect(self._on_knob_action)
         self._hid_thread.knob_pressed.connect(self._on_knob_press_action)
         self._hid_thread.open_config_requested.connect(self._show_config)
+        self._hid_thread.device_changed.connect(self._on_device_changed)
         self._hid_thread.start()
         if self._config_window:
             self._config_window.set_hid_thread(self._hid_thread)
@@ -303,6 +307,19 @@ class MenuBarApp(QObject):
         if self._hid_thread:
             self._hid_thread.upload_scene_now(scene_index)
         self._rebuild_menu()
+
+    @Slot(str)
+    def _on_device_changed(self, profile_id: str):
+        import devices
+        self._tray.setToolTip(f"{devices.get(profile_id).name} Konfiguration")
+        if self._config_window:
+            self._config_window.on_device_changed(profile_id)
+        self._rebuild_menu()
+
+    @Slot(str)
+    def _on_device_mode_from_ui(self, mode: str):
+        if self._hid_thread:
+            self._hid_thread.set_device_mode(mode)
 
     @Slot(int)
     def _on_brightness_from_ui(self, value: int):

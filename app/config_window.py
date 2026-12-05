@@ -10,11 +10,12 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
     QLabel, QPushButton, QSlider, QFrame, QScrollArea, QSizePolicy,
     QStackedWidget, QInputDialog, QMessageBox, QSpacerItem, QGroupBox,
-    QFormLayout, QTabBar, QCheckBox, QLineEdit
+    QFormLayout, QTabBar, QCheckBox, QLineEdit, QComboBox
 )
 from PySide6.QtCore import Qt, Signal, QSize
 from PySide6.QtGui import QFont, QIcon, QPixmap, QColor
 
+import devices
 from config.config_manager import cfg
 from app.scene_widget import SceneWidget
 from app.button_editor import ButtonEditorDialog, KnobEditorDialog, NavButtonEditorDialog
@@ -28,10 +29,12 @@ class ConfigWindow(QMainWindow):
     """Haupt-Konfigurationsfenster."""
     scene_changed     = Signal(int)   # Szene muss auf Gerät hochgeladen werden
     brightness_changed = Signal(int)   # Helligkeit geändert
+    device_mode_changed = Signal(str)  # Modellwahl in den Einstellungen: "auto" oder Profil-ID
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("AKP03E Konfiguration")
+        cfg.get()   # lädt die Config und setzt damit das aktive Geräteprofil
+        self.setWindowTitle(f"{devices.active().name} Konfiguration")
         self.setMinimumSize(880, 620)
         self.resize(980, 680)
         # Stylesheet wird global via app.setStyleSheet() in app_main.py gesetzt
@@ -104,7 +107,8 @@ class ConfigWindow(QMainWindow):
 
         # App-Titel
         # Kein Emoji im QLabel: CoreText → CopyEmojiImage → ImageIO-Alignment-Fault auf macOS
-        title = QLabel("AKP03E")
+        title = QLabel(devices.active().name)
+        self._title_lbl = title
         f = QFont(); f.setPointSize(16); f.setBold(True)
         title.setFont(f)
         title.setObjectName("AppTitle")
@@ -580,9 +584,17 @@ class ConfigWindow(QMainWindow):
         # ── Gerät ─────────────────────────────────────────────────────────────
         device_grp = QGroupBox("Gerät")
         device_l = _form(device_grp)
-        self._dev_name_lbl = QLabel("AJAZZ AKP03E")
+        self._dev_mode_combo = QComboBox()
+        self._dev_mode_combo.addItem("Automatisch erkennen", devices.MODE_AUTO)
+        for _p in devices.PROFILES.values():
+            self._dev_mode_combo.addItem(_p.name, _p.id)
+        _mode = cfg.get().get("device_mode", devices.MODE_AUTO)
+        self._dev_mode_combo.setCurrentIndex(max(0, self._dev_mode_combo.findData(_mode)))
+        self._dev_mode_combo.currentIndexChanged.connect(self._on_device_mode_changed)
+        self._dev_name_lbl = QLabel(devices.active().name)
         self._dev_conn_lbl = QLabel("—")
-        device_l.addRow("Modell:", self._dev_name_lbl)
+        device_l.addRow("Modellwahl:", self._dev_mode_combo)
+        device_l.addRow("Aktives Modell:", self._dev_name_lbl)
         device_l.addRow("Status:", self._dev_conn_lbl)
         layout.addWidget(device_grp)
 
@@ -704,6 +716,21 @@ class ConfigWindow(QMainWindow):
                 )
         except Exception as e:
             print(f"[autostart] Fehler: {e}")
+
+    def _on_device_mode_changed(self, _idx: int):
+        self.device_mode_changed.emit(self._dev_mode_combo.currentData())
+
+    def on_device_changed(self, profile_id: str):
+        """Anderes Modell aktiv: Layout, Titel und Helligkeit neu laden."""
+        name = devices.get(profile_id).name
+        self.setWindowTitle(f"{name} Konfiguration")
+        self._title_lbl.setText(name)
+        self._dev_name_lbl.setText(name)
+        self._bright_slider.blockSignals(True)
+        self._bright_slider.setValue(cfg.get().get("brightness", 80))
+        self._bright_slider.blockSignals(False)
+        self._bright_value.setText(f"{self._bright_slider.value()}%")
+        self._load_scenes()
 
     def _on_brightness_changed(self, value: int):
         self._bright_value.setText(f"{value}%")
