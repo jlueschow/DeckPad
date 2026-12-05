@@ -1700,6 +1700,15 @@ class NavButtonEditorDialog(QDialog):
         self._label_edit = QLineEdit()
         self._label_edit.setPlaceholderText("z. B. Zurück, Home, …")
         gl.addRow("Label:", self._label_edit)
+        # Touch-Leiste: statt Text einen Live-Wert anzeigen
+        self._live_combo = None
+        if nav_id.startswith("strip_"):
+            import livedata
+            self._live_combo = QComboBox()
+            self._live_combo.addItem("Beschriftung (Text oben)", "")
+            for key, name in livedata.LIVE_KINDS:
+                self._live_combo.addItem(name, key)
+            gl.addRow("Anzeige:", self._live_combo)
         root.addWidget(grp_label)
 
         # Aktion
@@ -1826,6 +1835,9 @@ class NavButtonEditorDialog(QDialog):
 
     def _load_data(self):
         self._label_edit.setText(self._data.get("label", ""))
+        if self._live_combo is not None:
+            i = self._live_combo.findData(self._data.get("live", ""))
+            self._live_combo.setCurrentIndex(max(i, 0))
         action = self._data.get("action") or {}
         atype = action.get("type", "none") if action else "none"
         self._action_combo.setCurrentIndex(_type_index(NAV_ACTION_TYPES, atype))
@@ -1885,11 +1897,14 @@ class NavButtonEditorDialog(QDialog):
         else:
             action = None
 
-        return {
+        result = {
             "id":     self._data.get("id", ""),
             "label":  self._label_edit.text(),
             "action": action,
         }
+        if self._live_combo is not None and self._live_combo.currentData():
+            result["live"] = self._live_combo.currentData()
+        return result
 
     def _save(self):
         self.result_data = self._build_data()

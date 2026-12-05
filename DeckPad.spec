@@ -47,6 +47,7 @@ a = Analysis(
     hiddenimports=[
         # Eigene Module (lazy imports via menu_bar._start_hid etc.)
         "app.menu_bar",
+        "livedata", "psutil",
         "app.config_window",
         "app.hid_thread",
         "app.button_editor",

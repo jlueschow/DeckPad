@@ -469,7 +469,11 @@ class StripZoneSlot(NavButtonSlot):
         zone   = self._data.get("index", 0)
         label  = self._data.get("label", "")
         action = self._data.get("action")
-        if not label and action:
+        live = self._data.get("live")
+        if live:
+            import livedata
+            label = "Live: " + dict(livedata.LIVE_KINDS).get(live, live).replace("Claude Code: ", "")
+        elif not label and action:
             label = {"scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite",
                      "scene_home": "Erste Seite"}.get(action.get("type", ""), action.get("name", ""))
         self._sym_label.setText(f"Zone {zone}")

@@ -321,6 +321,23 @@ def make_strip_image(labels: list, size: tuple = (800, 112), rotation: int = 180
     for i, text in enumerate(labels):
         if i:
             draw.line([(i * zw, 14), (i * zw, h - 14)], fill=(70, 70, 82), width=2)
+        if isinstance(text, tuple):   # Live-Wert: (Titel, Wert, Füllgrad oder None)
+            title, value, frac = text
+            cx = i * zw + zw // 2
+            draw.text((cx, 22), title, font=_font(18), fill=(150, 150, 165), anchor="mm")
+            vpx = 40
+            while vpx > 20 and draw.textlength(value, font=_font(vpx)) > zw - 32:
+                vpx -= 2
+            draw.text((cx, 56 if frac is not None else 68), value, font=_font(vpx),
+                      fill=(235, 235, 240), anchor="mm")
+            if frac is not None:
+                bx0, bx1, by = i * zw + 20, (i + 1) * zw - 20, 92
+                draw.rounded_rectangle([bx0, by, bx1, by + 8], 4, fill=(60, 60, 72))
+                fill_w = int((bx1 - bx0) * max(0.0, min(1.0, frac)))
+                if fill_w > 8:
+                    col = (90, 200, 120) if frac < 0.7 else (240, 170, 60) if frac < 0.9 else (235, 80, 70)
+                    draw.rounded_rectangle([bx0, by, bx0 + fill_w, by + 8], 4, fill=col)
+            continue
         text = (text or "").strip()
         if not text:
             continue

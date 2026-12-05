@@ -74,6 +74,12 @@ class HIDThread(QObject):
         self._dante_status_timer.setInterval(500)
         self._dante_status_timer.timeout.connect(self._check_dante_status)
 
+        # 2-s-Tick: Live-Werte (CPU/RAM/Tokens) auf der Touch-Leiste aktualisieren
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(2000)
+        self._live_timer.timeout.connect(self._update_live_strip)
+        self._last_live = None
+
         # 3-s-Reconnect nach Verbindungsabbruch
         self._reconnect_timer = QTimer(self)
         self._reconnect_timer.setInterval(3000)
@@ -86,6 +92,7 @@ class HIDThread(QObject):
         """Startet den Verbindungsversuch (nächste Event-Loop-Iteration)."""
         self._running = True
         self._dante_status_timer.start()  # Dante-Status-Polling starten
+        self._live_timer.start()
         QTimer.singleShot(0, self._try_connect)
 
     def stop(self):
@@ -236,6 +243,27 @@ class HIDThread(QObject):
             event = self._device.read_event()
             if event:
                 self._dispatch_event(event)
+        except Exception as e:
+            self._on_hid_error(e)
+
+    def _update_live_strip(self):
+        """Lädt die Leiste neu, wenn sich ein Live-Wert geändert hat (nur Main-Thread, nur bei Live-Zonen)."""
+        if not self._connected or not self._profile.strip_zones or not self._config:
+            return
+        scenes = self._config.get("scenes", [])
+        if self._current_scene >= len(scenes):
+            return
+        zones = scenes[self._current_scene].get("strip", [])
+        if not any(z.get("live") for z in zones):
+            self._last_live = None
+            return
+        try:
+            content = [strip_content(z) for z in zones]
+            if content == self._last_live:
+                return
+            self._last_live = content
+            self._device.set_strip_image(make_strip_image(content))
+            self._device.finalize_display()
         except Exception as e:
             self._on_hid_error(e)
 
@@ -401,7 +429,7 @@ class HIDThread(QObject):
             strip_jpeg = None
             if zones:
                 try:
-                    strip_jpeg = make_strip_image([strip_label(z) for z in zones])
+                    strip_jpeg = make_strip_image([strip_content(z) for z in zones])
                 except Exception:
                     strip_jpeg = None
             render_q.put((gen, scene_index, rendered, strip_jpeg))
@@ -414,6 +442,20 @@ _STRIP_ACTION_NAMES = {
     "scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite", "scene_home": "Erste Seite",
     "open_config": "Einstellungen", "dante_voice_toggle": "Voice Control",
 }
+
+
+def strip_content(zone: dict):
+    """Inhalt einer Zone fürs Bild: Live-Wert (Tupel) oder Beschriftung (Text)."""
+    kind = zone.get("live")
+    if kind:
+        try:
+            import livedata
+            val = livedata.get(kind)
+            if val:
+                return val
+        except Exception:
+            pass
+    return strip_label(zone)
 
 
 def strip_label(zone: dict) -> str:
