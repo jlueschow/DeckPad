@@ -35,6 +35,12 @@ _KNOB_TURN  = {
     0x70: (4, -1), 0x71: (4, +1),
 }
 
+# Touch-Leiste: ein Tipp liefert genau eine Meldung mit dem Zonen-Code (1–4 von links nach rechts).
+# Am Gerät geprüft (05.12.2026); Wischen wird von dieser Firmware nicht gemeldet.
+_STRIP_TAP = {0x40: 1, 0x41: 2, 0x42: 3, 0x43: 4}
+STRIP_SIZE = (800, 112)
+_STRIP_IMAGE_KEY = 1
+
 # Logische Taste (1–10) → Ziel-Schlüssel der Bild-Befehle (BAT/CLE).
 # Die Bild-Nummerierung unterscheidet sich von der Tasten-Nummerierung:
 # obere Reihe = 11–15, untere Reihe = 6–10.
@@ -55,6 +61,8 @@ def _parse(data: bytes) -> Optional[Event]:
 
     if code in _KEY_CODES:
         return Event(EventType.BUTTON_DOWN if press else EventType.BUTTON_UP, code)
+    if code in _STRIP_TAP:
+        return Event(EventType.STRIP_TAP, _STRIP_TAP[code])
     if code in _KNOB_TURN:
         knob, direction = _KNOB_TURN[code]
         return Event(EventType.KNOB_TURN, knob, direction)
@@ -137,14 +145,21 @@ class AKP05:
 
     def set_button_image(self, index: int, jpeg_bytes: bytes):
         """JPEG (112×112, bereits gedreht) auf Taste 1–10 laden; danach finalize_display()."""
+        self.set_button_image_raw(_IMAGE_KEY[index], jpeg_bytes)
+
+    def set_button_image_raw(self, wire_key: int, jpeg_bytes: bytes):
         size = len(jpeg_bytes)
         self._write(_cmd(0x42, 0x41, 0x54, 0x00, 0x00,
-                         (size >> 8) & 0xFF, size & 0xFF, _IMAGE_KEY[index]))
+                         (size >> 8) & 0xFF, size & 0xFF, wire_key))
         offset = 0
         while offset < size:
             chunk = jpeg_bytes[offset:offset + OUTPUT_SIZE]
             self._write(bytes([0x00]) + chunk + bytes(OUTPUT_SIZE - len(chunk)))
             offset += OUTPUT_SIZE
+
+    def set_strip_image(self, jpeg_bytes: bytes):
+        """JPEG (800×112, bereits gedreht) auf die Touch-Leiste laden; danach finalize_display()."""
+        self.set_button_image_raw(_STRIP_IMAGE_KEY, jpeg_bytes)
 
     def finalize_display(self):
         self._write(_cmd(0x53, 0x54, 0x50))                              # STP

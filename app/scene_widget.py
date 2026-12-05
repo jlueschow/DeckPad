@@ -458,6 +458,27 @@ class KnobSlot(QWidget):
 
 # ── _DoubleClickLabel ──────────────────────────────────────────────────────────
 
+class StripZoneSlot(NavButtonSlot):
+    """Klickbare Zone der Touch-Leiste (AKP05): Beschriftung + Aktion."""
+
+    def __init__(self, zone_data: dict, parent=None):
+        super().__init__(zone_data, parent)
+        self.setFixedSize(116, NAV_BTN_H)
+
+    def _refresh(self):
+        zone   = self._data.get("index", 0)
+        label  = self._data.get("label", "")
+        action = self._data.get("action")
+        if not label and action:
+            label = {"scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite",
+                     "scene_home": "Erste Seite"}.get(action.get("type", ""), action.get("name", ""))
+        self._sym_label.setText(f"Zone {zone}")
+        self._text_label.setText(label if len(label) <= 14 else label[:13] + "…")
+        atype = action.get("type", "—") if action else "keine Aktion"
+        self.setToolTip(f"<b>Touch-Leiste, Zone {zone}</b><br>Label: {label or '—'}"
+                        f"<br>Aktion: {atype}<br><i>Klicken zum Bearbeiten</i>")
+
+
 class _DoubleClickLabel(QLabel):
     """QLabel das bei Doppelklick ein Signal aussendet."""
     double_clicked = Signal()
@@ -479,6 +500,7 @@ class SceneWidget(QWidget):
     button_edit_requested     = Signal(int, dict)   # (btn_index, btn_data)
     knob_edit_requested       = Signal(int, dict)   # (knob_index, knob_data)
     nav_button_edit_requested = Signal(str, dict)   # (nav_id, nav_data)
+    strip_edit_requested      = Signal(int, dict)   # (zone_index, zone_data)
     buttons_swapped           = Signal(int, int)    # (src_btn_index, tgt_btn_index)
     knobs_swapped             = Signal(int, int)    # (src_knob_index, tgt_knob_index)
     delete_requested          = Signal()
@@ -493,6 +515,7 @@ class SceneWidget(QWidget):
         self._btn_slots          = {}
         self._knob_slots         = {}
         self._nav_slots          = {}
+        self._strip_slots        = {}
         self._name_label         = None
         self._show_scene_actions = show_scene_actions
         self._setup_ui()
@@ -565,6 +588,20 @@ class SceneWidget(QWidget):
                 grid.addWidget(slot, row, col)
 
         left_col.addLayout(grid)
+
+        # Touch-Leiste (AKP05): vier Tipp-Zonen zwischen Tasten und Reglern
+        if prof.strip_zones:
+            strip_row = QHBoxLayout()
+            strip_row.setSpacing(8)
+            strip_row.setContentsMargins(0, 4, 0, 0)
+            zones = {z["index"]: z for z in self._scene.get("strip", [])}
+            for zi in range(1, prof.strip_zones + 1):
+                zdata = zones.get(zi, {"id": f"strip_{zi}", "index": zi, "label": "", "action": None})
+                zslot = StripZoneSlot(zdata)
+                zslot.clicked_edit.connect(lambda d, i=zi: self.strip_edit_requested.emit(i, d))
+                self._strip_slots[zi] = zslot
+                strip_row.addWidget(zslot)
+            left_col.addLayout(strip_row)
 
         # Geräte ohne eigene Nav-Tasten (AKP05): Regler in einer Reihe unter dem Tasten-Raster
         if not prof.has_nav:
@@ -693,6 +730,11 @@ class SceneWidget(QWidget):
         for idx, slot in self._knob_slots.items():
             slot.update_data(knobs.get(idx, {"index": idx, "label": "—",
                                               "action": None}))
+
+        zones = {z["index"]: z for z in scene_data.get("strip", [])}
+        for zi, zslot in self._strip_slots.items():
+            zslot.update_data(zones.get(zi, {"id": f"strip_{zi}", "index": zi,
+                                             "label": "", "action": None}))
 
         nav_buttons = {b["id"]: b for b in scene_data.get("nav_buttons", [])}
         for nav_id, slot in self._nav_slots.items():

@@ -243,6 +243,9 @@ class ConfigWindow(QMainWindow):
             sw.nav_button_edit_requested.connect(
                 lambda nid, d, si=i: self._edit_nav_button(si, nid, d)
             )
+            sw.strip_edit_requested.connect(
+                lambda zi, d, si=i: self._edit_strip(si, zi, d)
+            )
             sw.save_to_library_requested.connect(
                 lambda si=i: self._save_scene_to_library(si)
             )
@@ -360,6 +363,23 @@ class ConfigWindow(QMainWindow):
             self._scene_widgets[scene_index].refresh_scene(
                 config["scenes"][scene_index]
             )
+
+    def _edit_strip(self, scene_index: int, zone: int, zone_data: dict):
+        data = dict(zone_data)
+        data["id"] = f"strip_{zone}"
+        dlg = NavButtonEditorDialog(data, self)
+        if dlg.exec() and dlg.result_data:
+            new_data = dict(dlg.result_data, id=f"strip_{zone}", index=zone)
+            config = cfg.get()
+            zones = config["scenes"][scene_index].setdefault("strip", [])
+            for i, z in enumerate(zones):
+                if z["index"] == zone:
+                    zones[i] = new_data
+                    break
+            cfg.save()
+            self._scene_widgets[scene_index].refresh_scene(config["scenes"][scene_index])
+            if scene_index == self._scene_tabs.currentIndex():
+                self.scene_changed.emit(scene_index)   # Leisten-Anzeige neu hochladen
 
     # ── Drag & Drop: Tauschen ──────────────────────────────────────────────────
 

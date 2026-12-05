@@ -26,6 +26,7 @@ class DeviceProfile:
     icon_rotation: int  # PIL-rotate()-Winkel, mit dem Bilder zum Display passen
     driver:     str     # Modulname des Treibers
     scroll_knob: int = 0  # Regler, der standardmäßig durch die Seiten scrollt (0 = keiner)
+    strip_zones: int = 0  # Touch-Leiste: Anzahl Tipp-Zonen (0 = keine Leiste)
 
     @property
     def key_count(self) -> int:
@@ -53,7 +54,7 @@ AKP05 = DeviceProfile(
     id="akp05", name="AJAZZ AKP05",
     vendor_id=0x0300, product_id=0x3004,
     key_rows=2, key_cols=5, knobs=4, has_nav=False,
-    icon_size=112, icon_rotation=180, driver="akp05", scroll_knob=4,
+    icon_size=112, icon_rotation=180, driver="akp05", scroll_knob=4, strip_zones=4,
 )
 
 PROFILES: dict[str, DeviceProfile] = {p.id: p for p in (AKP03E, AKP05)}

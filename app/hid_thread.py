@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtCore import QObject, QTimer, Signal
 import devices
 from akp03e import EventType, Event
-from icons import load_app_icon, make_icon
+from icons import load_app_icon, make_icon, make_strip_image
 from config.config_manager import cfg
 from log_sink import log
 import actions
@@ -44,6 +44,7 @@ class HIDThread(QObject):
     disconnected         = Signal()
     status_message       = Signal(str)
     open_config_requested = Signal()        # Nav-Button → Einstellungen öffnen
+    strip_tapped         = Signal(int)      # Touch-Leiste: Zone 1–4
     device_changed       = Signal(str)      # Profil-ID des jetzt aktiven Modells
 
     def __init__(self, parent=None):
@@ -210,7 +211,7 @@ class HIDThread(QObject):
         # ── 1. Icon-Upload wenn Background-Render fertig ─────────────────────
         try:
             while True:
-                gen, scene_idx, rendered = self._render_queue.get_nowait()
+                gen, scene_idx, rendered, strip_jpeg = self._render_queue.get_nowait()
                 if gen != self._render_gen:
                     continue   # Veraltet — neuere Render-Anfrage liegt vor
                 self.status_message.emit(
@@ -221,6 +222,8 @@ class HIDThread(QObject):
                 try:
                     for btn_index, jpeg in rendered:
                         self._device.set_button_image(btn_index, jpeg)
+                    if strip_jpeg and hasattr(self._device, "set_strip_image"):
+                        self._device.set_strip_image(strip_jpeg)
                     self._device.finalize_display()
                 except Exception as e:
                     self.status_message.emit(f"Upload-Fehler: {e}")
@@ -302,6 +305,12 @@ class HIDThread(QObject):
                 else:
                     _run_action(action)
 
+        elif event.type == EventType.STRIP_TAP:
+            log(f"HID ▶ STRIP_TAP  zone={event.index}")
+            if self._scene_action_for("strip", event.index):
+                return
+            self.strip_tapped.emit(event.index)
+
         elif event.type == EventType.KNOB_TURN:
             log(f"HID ▶ KNOB_TURN  index={event.index}  dir={event.value:+d}")
             if self._scroll_scenes(event.index, event.value):
@@ -351,7 +360,7 @@ class HIDThread(QObject):
         item = next((i for i in scenes[self._current_scene].get(kind, []) if i.get("index") == index), None)
         if not item:
             return False
-        action = item.get("action") if kind == "buttons" else item.get("press_action")
+        action = item.get("press_action") if kind == "knobs" else item.get("action")
         return bool(action) and self._navigate(action.get("type", ""))
 
     # ── Async Icon-Rendering ───────────────────────────────────────────────────
@@ -372,6 +381,7 @@ class HIDThread(QObject):
         self._render_gen += 1
         gen = self._render_gen
         buttons = list(scenes[scene_index].get("buttons", []))
+        zones   = list(scenes[scene_index].get("strip", [])) if self._profile.strip_zones else []
         render_q = self._render_queue
         profile  = self._profile
 
@@ -388,10 +398,34 @@ class HIDThread(QObject):
                     except Exception:
                         jpeg = b""
                 rendered.append((btn["index"], jpeg))
-            render_q.put((gen, scene_index, rendered))
+            strip_jpeg = None
+            if zones:
+                try:
+                    strip_jpeg = make_strip_image([strip_label(z) for z in zones])
+                except Exception:
+                    strip_jpeg = None
+            render_q.put((gen, scene_index, rendered, strip_jpeg))
 
         t = threading.Thread(target=_render_worker, daemon=True, name="IconRender")
         t.start()
+
+
+_STRIP_ACTION_NAMES = {
+    "scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite", "scene_home": "Erste Seite",
+    "open_config": "Einstellungen", "dante_voice_toggle": "Voice Control",
+}
+
+
+def strip_label(zone: dict) -> str:
+    """Beschriftung einer Touch-Zone: eigener Text, sonst aus der Aktion abgeleitet."""
+    label = (zone.get("label") or "").strip()
+    if label:
+        return label
+    action = zone.get("action") or {}
+    atype = action.get("type", "")
+    if atype == "open_app":
+        return action.get("name", "")
+    return _STRIP_ACTION_NAMES.get(atype, "")
 
 
 # ── Icon-Rendering (nur Pillow — kein IOKit/Quartz) ───────────────────────────

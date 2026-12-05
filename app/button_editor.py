@@ -1654,6 +1654,10 @@ class NavButtonEditorDialog(QDialog):
         "prev": "◀ Zurück",
         "home": "■ Home",
         "next": "▶ Weiter",
+        "strip_1": "Touch-Leiste, Zone 1",
+        "strip_2": "Touch-Leiste, Zone 2",
+        "strip_3": "Touch-Leiste, Zone 3",
+        "strip_4": "Touch-Leiste, Zone 4",
     }
 
     def __init__(self, nav_data: dict, parent=None):

@@ -204,6 +204,7 @@ class MenuBarApp(QObject):
         self._hid_thread.button_pressed.connect(self._on_button_action)
         self._hid_thread.knob_turned.connect(self._on_knob_action)
         self._hid_thread.knob_pressed.connect(self._on_knob_press_action)
+        self._hid_thread.strip_tapped.connect(self._on_strip_action)
         self._hid_thread.open_config_requested.connect(self._show_config)
         self._hid_thread.device_changed.connect(self._on_device_changed)
         self._hid_thread.start()
@@ -307,6 +308,23 @@ class MenuBarApp(QObject):
         if self._hid_thread:
             self._hid_thread.upload_scene_now(scene_index)
         self._rebuild_menu()
+
+    @Slot(int)
+    def _on_strip_action(self, zone: int):
+        """Tipp auf die Touch-Leiste (Main-Thread)."""
+        config = cfg.get()
+        scenes = config.get("scenes", [])
+        si = config.get("active_scene", 0)
+        if si >= len(scenes):
+            return
+        item = next((z for z in scenes[si].get("strip", []) if z.get("index") == zone), None)
+        action = (item or {}).get("action")
+        if not action:
+            return
+        if action.get("type") == "open_config":
+            self._show_config()
+        elif self._run_action:
+            self._run_action(action)
 
     @Slot(str)
     def _on_device_changed(self, profile_id: str):

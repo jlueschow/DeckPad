@@ -154,11 +154,25 @@ class ConfigManager:
         for knob in scene["knobs"]:
             knob.setdefault("press_action", None)
         self._apply_scroll_knob(scene)
+        self._fit_strip(scene)
         if p.has_nav:
             if not scene.get("nav_buttons"):
                 scene["nav_buttons"] = self._default_nav_buttons()
         else:
             scene["nav_buttons"] = []
+
+    @staticmethod
+    def _fit_strip(scene: dict):
+        """Touch-Leiste: Zonen 1..n (Aktion + Beschriftung); ohne Leiste entfällt der Schlüssel."""
+        n = devices.active().strip_zones
+        if not n:
+            scene.pop("strip", None)
+            return
+        zones = {z["index"]: z for z in scene.get("strip", []) if isinstance(z, dict)}
+        scene["strip"] = [
+            zones.get(i, {"id": f"strip_{i}", "index": i, "label": "", "action": None})
+            for i in range(1, n + 1)
+        ]
 
     @staticmethod
     def _apply_scroll_knob(scene: dict):
@@ -414,6 +428,7 @@ class ConfigManager:
             "nav_buttons": self._default_nav_buttons() if p.has_nav else [],
         }
         self._apply_scroll_knob(scene)
+        self._fit_strip(scene)
         return scene
 
 

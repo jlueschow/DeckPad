@@ -300,3 +300,43 @@ def make_dante_status_icon(status: str, for_device: bool = True,
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
+
+
+# ── Touch-Leiste (AKP05) ──────────────────────────────────────────────────────
+def make_strip_image(labels: list, size: tuple = (800, 112), rotation: int = 180) -> bytes:
+    """
+    Bild für die Touch-Leiste: n gleich breite Zonen mit zentrierter Beschriftung,
+    dünne Trennlinien. Leere Beschriftungen bleiben leer. Gibt JPEG zurück.
+    """
+    w, h = size
+    n = max(len(labels), 1)
+    zw = w // n
+    img  = Image.new("RGB", size, _BG_DARK)
+    draw = ImageDraw.Draw(img)
+    def _font(px):
+        try:
+            return ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", px)
+        except Exception:
+            return ImageFont.load_default()
+    for i, text in enumerate(labels):
+        if i:
+            draw.line([(i * zw, 14), (i * zw, h - 14)], fill=(70, 70, 82), width=2)
+        text = (text or "").strip()
+        if not text:
+            continue
+        px = 30
+        font = _font(px)
+        # Schrift verkleinern, bis der Text in die Zone passt (Rand 16 px je Seite)
+        while px > 14 and draw.textlength(text, font=font) > zw - 32:
+            px -= 2
+            font = _font(px)
+        if draw.textlength(text, font=font) > zw - 32:
+            while len(text) > 1 and draw.textlength(text + "…", font=font) > zw - 32:
+                text = text[:-1]
+            text += "…"
+        draw.text((i * zw + zw // 2, h // 2), text, font=font, fill=(235, 235, 240), anchor="mm")
+    if rotation:
+        img = img.rotate(rotation, expand=False)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()

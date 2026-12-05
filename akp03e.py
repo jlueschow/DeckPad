@@ -43,6 +43,7 @@ class EventType(Enum):
     KNOB_TURN     = "knob_turn"
     KNOB_DOWN     = "knob_down"
     KNOB_UP       = "knob_up"
+    STRIP_TAP     = "strip_tap"     # Touch-Leiste (AKP05): Tipp auf Zone 1–4
 
 
 @dataclass
