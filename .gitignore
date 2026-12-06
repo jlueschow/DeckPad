@@ -26,6 +26,7 @@ data/library/pages/*
 # ... außer diesen generischen App-Presets (öffentlich, kein personenbez. Inhalt):
 !data/library/pages/logic_pro_transport.json
 !data/library/pages/logic_pro_files.json
+!data/library/pages/systemmonitor.json
 
 # Lokal generierte Icons (SF Symbols, urheberrechtlich geschützt — nicht einzuchecken)
 # Werden beim ersten App-Start automatisch generiert (create_library_icons.py).

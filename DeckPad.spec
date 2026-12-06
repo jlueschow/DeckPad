@@ -39,6 +39,9 @@ a = Analysis(
         # Generische Seiten-Presets (wird beim ersten Start in User-Data kopiert)
         ("data/library/pages/logic_pro_transport.json", "data/library/pages"),
         ("data/library/pages/logic_pro_files.json",     "data/library/pages"),
+        ("data/library/pages/systemmonitor.json",       "data/library/pages"),
+        # Statuszeile für Claude Code (liefert die Kontingente in Prozent)
+        ("tools/claude_limits_statusline.py",           "tools"),
         # SF-Symbol-Icons für Bibliotheks-Buttons
         ("assets/icons",              "assets/icons"),
         # App-Icon (für Tray-Icon-Fallback)

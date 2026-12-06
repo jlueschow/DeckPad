@@ -533,9 +533,11 @@ def strip_content(zone: dict):
     if kind:
         try:
             import livedata
-            val = livedata.get(kind)
-            if val:
-                return val
+            d = livedata.details(kind)
+            if d:
+                title, value, frac, sub = d
+                color = livedata.COLORS.get(kind, (90, 200, 250))
+                return (title, value, frac, sub, tuple(livedata.history(kind)), color)
         except Exception:
             pass
     return strip_label(zone)

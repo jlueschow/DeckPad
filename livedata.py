@@ -18,11 +18,35 @@ import psutil
 
 # (Schlüssel, Anzeigename im Editor)
 LIVE_KINDS = [
+    ("net_down",     "Netz empfangen (↓)"),
+    ("net_up",       "Netz senden (↑)"),
+    ("cpu_ram",      "CPU und RAM"),
     ("cpu",          "CPU-Auslastung"),
     ("ram",          "RAM-Belegung"),
-    ("tokens_today", "Claude Code: Tokens heute"),
-    ("tokens_5h",    "Claude Code: Tokens letzte 5 h"),
+    ("claude",       "Claude: 5 h und Woche (%)"),
+    ("claude_5h",    "Claude: 5-Stunden-Limit (%)"),
+    ("claude_week",  "Claude: Wochenlimit (%)"),
+    ("tokens_today", "Claude Code: Tokens heute (Anzahl)"),
+    ("tokens_5h",    "Claude Code: Tokens letzte 5 h (Anzahl)"),
 ]
+
+# Linienfarbe der Verlaufsgrafik je Art (RGB)
+COLORS = {
+    "net_down": (90, 200, 250), "net_up": (191, 90, 242), "cpu_ram": (48, 209, 88),
+    "cpu": (48, 209, 88), "ram": (48, 209, 88), "claude_5h": (255, 159, 10),
+    "claude_week": (255, 159, 10), "claude": (255, 159, 10),
+}
+
+# Kontingente: zuerst die Ablage der Claude-Code-Statuszeile (tools/claude_limits_statusline.py),
+# sonst die Zeitreihe der Claude-Desktop-App (selten aktualisiert, daher mit Stand-Angabe).
+_LIMITS_CACHE = os.path.expanduser("~/Library/Application Support/DeckPad/claude_limits.json")
+_DESKTOP_HISTORY = os.path.expanduser("~/Library/Application Support/Claude/plan-usage-history.json")
+
+_history: dict = {}          # Art -> deque der letzten Werte (für die Grafik)
+_last_sample: dict = {}
+_net_prev = {"t": 0.0, "rx": 0, "tx": 0, "down": 0.0, "up": 0.0}
+_HISTORY_LEN = 60
+_SAMPLE_EVERY = 1.5          # Sekunden
 
 _LOG_GLOB = os.path.expanduser("~/.claude/projects/*/*.jsonl")
 _TOKEN_REFRESH = 30.0   # Sekunden
@@ -124,8 +148,148 @@ def kinds() -> list:
     return out
 
 
+def _push(kind: str, value):
+    """Wert in den Verlauf übernehmen (höchstens alle 1,5 s je Art)."""
+    from collections import deque
+    now = time.monotonic()
+    if now - _last_sample.get(kind, 0) < _SAMPLE_EVERY:
+        return
+    _last_sample[kind] = now
+    _history.setdefault(kind, deque(maxlen=_HISTORY_LEN)).append(value)
+
+
+def history(kind: str) -> list:
+    return list(_history.get(kind) or [])
+
+
+def _rate(n: float) -> tuple:
+    """Bytes/s → (Zahl, Einheit), deutsch formatiert."""
+    for unit, div in (("GB/s", 1e9), ("MB/s", 1e6), ("kB/s", 1e3)):
+        if n >= div:
+            return f"{n / div:.1f}".replace(".", ","), unit
+    return f"{n:.0f}", "B/s"
+
+
+def _net():
+    """Summe aller Schnittstellen außer Loopback, in Bytes/s."""
+    now = time.monotonic()
+    if now - _net_prev["t"] < 1.0:
+        return _net_prev["down"], _net_prev["up"]
+    rx = tx = 0
+    for name, c in psutil.net_io_counters(pernic=True).items():
+        if name.startswith("lo"):
+            continue
+        rx += c.bytes_recv
+        tx += c.bytes_sent
+    if _net_prev["t"]:
+        dt = now - _net_prev["t"]
+        _net_prev["down"] = max(0.0, (rx - _net_prev["rx"]) / dt)
+        _net_prev["up"] = max(0.0, (tx - _net_prev["tx"]) / dt)
+    _net_prev.update(t=now, rx=rx, tx=tx)
+    return _net_prev["down"], _net_prev["up"]
+
+
+def claude_limits() -> dict:
+    """
+    {"five_hour": (Prozent, resets_at|None, Stand-Zeit), "seven_day": (...)} — nur gültige Fenster.
+    Abgelaufene Fenster (resets_at vorbei) werden weggelassen, weil ihr Wert nichts mehr aussagt.
+    """
+    now = time.time()
+    out = {}
+    try:
+        with open(_LIMITS_CACHE, encoding="utf-8") as f:
+            d = json.load(f)
+        for key in ("five_hour", "seven_day"):
+            w = d.get(key)
+            if w and (not w.get("resets_at") or w["resets_at"] > now):
+                out[key] = (float(w["used_percentage"]), w.get("resets_at"), d.get("updated", now))
+    except Exception:
+        pass
+    if len(out) == 2:
+        return out
+    try:   # Rückfall: Desktop-App
+        with open(_DESKTOP_HISTORY, encoding="utf-8") as f:
+            samples = json.load(f).get("samples") or []
+        last = max(samples, key=lambda x: x.get("t", 0)) if samples else None
+        if last:
+            t = last["t"] / 1000
+            u = last.get("u") or {}
+            if "five_hour" not in out and u.get("fh") is not None and now - t < 5 * 3600:
+                out["five_hour"] = (float(u["fh"]), None, t)
+            if "seven_day" not in out and u.get("sd") is not None and now - t < 7 * 86400:
+                out["seven_day"] = (float(u["sd"]), None, t)
+    except Exception:
+        pass
+    return out
+
+
+def _limit_value(key: str, title: str):
+    lim = claude_limits().get(key)
+    if not lim:
+        return title, "–", None, "keine aktuelle Angabe"
+    pct, resets, stand = lim
+    if resets:
+        r = datetime.fromtimestamp(resets)
+        days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+        sub = f"bis {r:%H:%M}" if r.date() == datetime.now().date() else f"bis {days[r.weekday()]} {r:%H:%M}"
+    else:
+        st = datetime.fromtimestamp(stand)
+        days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+        sub = f"Stand {st:%H:%M}" if st.date() == datetime.now().date() else f"Stand {days[st.weekday()]} {st:%H:%M}"
+    return title, f"{pct:.0f} %", pct / 100, sub
+
+
 def get(kind: str):
     """(Titel, Wert-Text, Füllgrad oder None). Unbekannte Art → None."""
+    d = details(kind)
+    return None if d is None else d[:3]
+
+
+def details(kind: str):
+    """(Titel, Wert, Füllgrad oder None, Unterzeile) und Verlauf fortschreiben."""
+    if kind == "net_down" or kind == "net_up":
+        down, up = _net()
+        v = down if kind == "net_down" else up
+        _push(kind, v)
+        num, unit = _rate(v)
+        return ("Netz ↓" if kind == "net_down" else "Netz ↑"), f"{num} {unit}", None, ""
+    if kind == "cpu_ram":
+        c = psutil.cpu_percent(interval=None)
+        r = psutil.virtual_memory().percent
+        _push(kind, c)
+        return "CPU · RAM", f"{c:.0f} %", c / 100, f"RAM {r:.0f} %"
+    if kind == "claude_5h":
+        t = _limit_value("five_hour", "Claude 5 h")
+        if t[2] is not None:
+            _push(kind, t[2] * 100)
+        return t
+    if kind == "claude":
+        t5 = _limit_value("five_hour", "Claude 5 h")
+        tw = _limit_value("seven_day", "Woche")
+        if t5[2] is not None:
+            _push(kind, t5[2] * 100)
+        return "Claude 5 h", t5[1], t5[2], f"Woche {tw[1]}"
+    if kind == "claude_week":
+        t = _limit_value("seven_day", "Claude Woche")
+        if t[2] is not None:
+            _push(kind, t[2] * 100)
+        return t
+    if kind.startswith("mon:"):
+        import monitoring
+        mon = monitoring.get()
+        title, value, sub, state = mon.display(kind[4:])
+        hist = [v for v in mon.result(kind[4:]).history if v is not None]
+        _history[kind] = hist[-_HISTORY_LEN:]
+        return title, value, None, sub
+    base = _get_basic(kind)
+    if base is None:
+        return None
+    if base[2] is not None:
+        _push(kind, base[2] * 100)
+    return base + ("",)
+
+
+def _get_basic(kind: str):
     if kind.startswith("mon:"):
         import monitoring
         title, value, sub, state = monitoring.get().display(kind[4:])

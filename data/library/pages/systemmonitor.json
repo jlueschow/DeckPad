@@ -1,0 +1,72 @@
+{
+  "id": "systemmonitor",
+  "name": "Systemmonitor",
+  "description": "Touch-Leiste mit Verlauf: Netz ↓, Netz ↑, CPU · RAM, Claude 5 h / Woche (AKP05)",
+  "buttons": [],
+  "knobs": [
+    {
+      "index": 1,
+      "label": "Lautstärke",
+      "action": {
+        "type": "volume"
+      },
+      "press_action": null
+    },
+    {
+      "index": 2,
+      "label": "Helligkeit",
+      "action": {
+        "type": "brightness"
+      },
+      "press_action": null
+    },
+    {
+      "index": 3,
+      "label": "Scrollen",
+      "action": {
+        "type": "scroll",
+        "axis": "vertical",
+        "speed": 3
+      },
+      "press_action": null
+    },
+    {
+      "index": 4,
+      "label": "Seiten",
+      "action": {
+        "type": "scene_scroll"
+      },
+      "press_action": null
+    }
+  ],
+  "strip": [
+    {
+      "id": "strip_1",
+      "index": 1,
+      "label": "",
+      "live": "net_down",
+      "action": null
+    },
+    {
+      "id": "strip_2",
+      "index": 2,
+      "label": "",
+      "live": "net_up",
+      "action": null
+    },
+    {
+      "id": "strip_3",
+      "index": 3,
+      "label": "",
+      "live": "cpu_ram",
+      "action": null
+    },
+    {
+      "id": "strip_4",
+      "index": 4,
+      "label": "",
+      "live": "claude",
+      "action": null
+    }
+  ]
+}

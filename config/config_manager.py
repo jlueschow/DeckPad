@@ -87,6 +87,13 @@ class ConfigManager:
         devices.set_active(self._config["device"])
         for scene in self._config.get("scenes", []):
             self._fit_scene(scene)
+        # Migration: Claude-Tokens als Prozent der Kontingente (Wunsch 06.12.2026)
+        _live_map = {"tokens_5h": "claude_5h", "tokens_today": "claude_week"}
+        for scene in self._config.get("scenes", []) + [
+                s for d in self._config.get("device_data", {}).values() for s in d.get("scenes", [])]:
+            for z in scene.get("strip", []):
+                if z.get("live") in _live_map:
+                    z["live"] = _live_map[z["live"]]
         # Migration: alte Nav-Beschriftung ohne Umlaut
         for scene in self._config.get("scenes", []):
             for nav in scene.get("nav_buttons", []):

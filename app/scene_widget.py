@@ -512,9 +512,24 @@ class KnobSlot(QWidget):
 class StripZoneSlot(NavButtonSlot):
     """Klickbare Zone der Touch-Leiste (AKP05): Beschriftung + Aktion."""
 
+    ZONE_W, ZONE_H = 112, 63      # Seitenverhältnis wie eine Zone am Gerät (200 × 112)
+
     def __init__(self, zone_data: dict, parent=None):
         super().__init__(zone_data, parent)
-        self.setFixedSize(116, NAV_BTN_H)
+        self.setFixedSize(self.ZONE_W, self.ZONE_H)
+        self._img_label = QLabel(self)
+        self._img_label.setGeometry(0, 0, self.ZONE_W, self.ZONE_H)
+        self._img_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._img_label.hide()
+        self._refresh()
+
+    def _show_image(self, on: bool):
+        img = getattr(self, "_img_label", None)
+        if img is None:
+            return
+        img.setVisible(on)
+        self._sym_label.setVisible(not on)
+        self._text_label.setVisible(not on)
 
     def _refresh(self):
         zone   = self._data.get("index", 0)
@@ -524,13 +539,20 @@ class StripZoneSlot(NavButtonSlot):
         if live:
             import livedata
             try:
-                val = livedata.get(live)
+                d = livedata.details(live)
             except Exception:
-                val = None
-            if val:
-                title, value, _frac = val
-                self._sym_label.setText(title if len(title) <= 16 else title[:15] + "…")
-                self._text_label.setText(value if len(value) <= 16 else value[:15] + "…")
+                d = None
+            if d and getattr(self, "_img_label", None) is not None:
+                from icons import make_strip_image
+                title, value, frac, sub = d
+                content = (title, value, frac, sub, tuple(livedata.history(live)),
+                           livedata.COLORS.get(live, (90, 200, 250)))
+                pm = QPixmap()
+                pm.loadFromData(make_strip_image([content], size=(200, 112), rotation=0))
+                self._img_label.setPixmap(pm.scaled(
+                    self.ZONE_W, self.ZONE_H, Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+                self._show_image(True)
                 self.setToolTip(f"<b>Touch-Leiste, Zone {zone}</b><br>Live: {title}"
                                 "<br><i>Klicken zum Bearbeiten</i>")
                 return
@@ -539,6 +561,7 @@ class StripZoneSlot(NavButtonSlot):
         elif not label and action:
             label = {"scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite",
                      "scene_home": "Erste Seite"}.get(action.get("type", ""), action.get("name", ""))
+        self._show_image(False)
         self._sym_label.setText(f"Zone {zone}")
         self._text_label.setText(label if len(label) <= 14 else label[:13] + "…")
         atype = action.get("type", "—") if action else "keine Aktion"

@@ -321,8 +321,11 @@ def make_strip_image(labels: list, size: tuple = (800, 112), rotation: int = 180
     for i, text in enumerate(labels):
         if i:
             draw.line([(i * zw, 14), (i * zw, h - 14)], fill=(70, 70, 82), width=2)
+        if isinstance(text, tuple) and len(text) >= 6:   # Live-Wert mit Verlauf
+            _draw_live_zone(img, draw, i * zw, zw, h, *text[:6])
+            continue
         if isinstance(text, tuple):   # Live-Wert: (Titel, Wert, Füllgrad oder None)
-            title, value, frac = text
+            title, value, frac = text[:3]
             cx = i * zw + zw // 2
             draw.text((cx, 22), title, font=_font(18), fill=(150, 150, 165), anchor="mm")
             vpx = 40
@@ -423,3 +426,64 @@ def make_status_icon(title: str, value: str, sub: str = "", state: str = "unknow
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
     return buf.getvalue()
+
+
+def _draw_live_zone(img, draw, x0: int, zw: int, h: int, title: str, value: str, frac,
+                    sub: str, hist: list, color):
+    """
+    Eine Leistenzone im Stil eines Monitors: Titel (links oben), Zusatz (rechts oben),
+    großer Wert mit kleiner Einheit, darunter der Verlauf als Linie mit Fläche.
+    """
+    pad = 14
+    color = tuple(color or (90, 200, 250))
+    # Kopfzeile; Pfeile selbst zeichnen (fehlen in der Systemschrift)
+    t = (title or "")
+    arrow = "down" if "↓" in t else "up" if "↑" in t else None
+    t = t.replace("↓", "").replace("↑", "").strip().upper()
+    ft = _font(15)
+    draw.text((x0 + pad, 16), t, font=ft, fill=(140, 140, 156), anchor="lm")
+    if arrow:
+        ax = x0 + pad + draw.textlength(t, font=ft) + 9
+        if arrow == "down":
+            draw.polygon([(ax - 5, 12), (ax + 5, 12), (ax, 20)], fill=color)
+        else:
+            draw.polygon([(ax - 5, 20), (ax + 5, 20), (ax, 12)], fill=color)
+    # Wert + Einheit
+    value = value or ""
+    num, unit = (value.rsplit(" ", 1) + [""])[:2] if " " in value else (value, "")
+    fnum = _font_bold(34)
+    while fnum.size > 18 and draw.textlength(num, font=fnum) + draw.textlength(unit, font=_font(16)) > zw - 2 * pad - 6:
+        fnum = _font_bold(fnum.size - 2)
+    draw.text((x0 + pad, 50), num, font=fnum, fill=(240, 240, 245), anchor="ls")
+    nx = x0 + pad + draw.textlength(num, font=fnum) + 5
+    if unit:
+        draw.text((nx, 50), unit, font=_font(16), fill=(150, 150, 165), anchor="ls")
+        nx += draw.textlength(unit, font=_font(16))
+    if sub:
+        room = x0 + zw - pad - nx - 8
+        if room > 30:
+            s_, f_ = _fit(draw, sub, 14, int(room))
+            draw.text((x0 + zw - pad, 50), s_, font=f_, fill=(140, 140, 156), anchor="rs")
+    # Verlauf
+    top, bottom = 62, h - 10
+    left, right = x0 + pad, x0 + zw - pad
+    pts = [v for v in (hist or []) if v is not None]
+    if len(pts) >= 2:
+        percent = frac is not None
+        lo = 0.0
+        hi = 100.0 if percent else max(max(pts) * 1.15, 1.0)
+        if percent and frac is not None and frac >= 0.9:
+            color = (255, 69, 58)
+        n = len(pts)
+        span = right - left
+        coords = [(left + span * k / (n - 1),
+                   bottom - (bottom - top) * (min(max(v, lo), hi) - lo) / (hi - lo)) for k, v in enumerate(pts)]
+        fill = tuple(int(c * 0.22) for c in color)
+        draw.polygon([(left, bottom)] + coords + [(right, bottom)], fill=fill)
+        draw.line(coords, fill=color, width=3, joint="curve")
+    elif frac is not None:
+        by = bottom - 6
+        draw.rounded_rectangle([left, by, right, by + 6], 3, fill=(60, 60, 72))
+        fw = int((right - left) * max(0.0, min(1.0, frac)))
+        if fw > 6:
+            draw.rounded_rectangle([left, by, left + fw, by + 6], 3, fill=color)
