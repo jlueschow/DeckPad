@@ -63,6 +63,16 @@ a = Analysis(
         "akp03e",
         "akp05",
         "devices",
+        # Neue Module (Hauptfenster, Überwachung, Laufzeit, Import)
+        "app.preferences",
+        "app.action_widgets",
+        "monitoring",
+        "runtime",
+        "keychain",
+        "sdprofile_import",
+        "concurrent.futures",
+        "ssl",
+        "zipfile",
         # PIL
         "PIL.Image",
         "PIL.ImageDraw",
