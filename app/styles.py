@@ -29,6 +29,10 @@ PALETTES = {
         "surface2": "#636366",   # Rahmen von Feldern
         "border":   "#38383B",   # feine Trennlinien
         "hover":    "rgba(255,255,255,0.06)",
+        "side":     "#19191B",   # Seitenleisten
+        "canvas":   "#222224",   # Arbeitsfläche hinter dem Gerät
+        "accentSoft": "rgba(10,132,255,0.18)",
+        "okSoft":   "rgba(48,209,88,0.16)",
         "text":     "#FFFFFF",
         "subtext1": "#F2F2F7",
         "subtext0": "#C7C7CC",
@@ -51,6 +55,10 @@ PALETTES = {
         "surface2": "#C7C7CC",
         "border":   "#DCDCE0",
         "hover":    "rgba(0,0,0,0.05)",
+        "side":     "#EEEEF1",
+        "canvas":   "#E6E6EB",
+        "accentSoft": "rgba(0,122,255,0.11)",
+        "okSoft":   "rgba(36,138,61,0.12)",
         "text":     "#1D1D1F",
         "subtext1": "#3A3A3C",
         "subtext0": "#6E6E73",
@@ -88,6 +96,9 @@ _SVG = {
     "chevron": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
                '<path d="M2 3.5l3 3 3-3" fill="none" stroke="{c}" stroke-width="1.6" '
                'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    "chevron_up": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+                  '<path d="M2 6.5l3-3 3 3" fill="none" stroke="{c}" stroke-width="1.6" '
+                  'stroke-linecap="round" stroke-linejoin="round"/></svg>',
     "check":   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">'
                '<path d="M2.5 6.3l2.4 2.4 4.6-5" fill="none" stroke="{c}" stroke-width="1.8" '
                'stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -160,7 +171,7 @@ QFrame#HeaderBar QLabel {{
 
 QLabel#AppTitle {{
     color: {C["text"]};
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 700;
     letter-spacing: 0.05em;
 }}
@@ -383,6 +394,18 @@ QSpinBox::down-button {{
     border-left: 1px solid {C["surface2"]};
     border-bottom-right-radius: 6px;
     width: 20px;
+}}
+
+QSpinBox::up-arrow {{
+    image: url("{_icon('chevron_up', C['subtext0'])}");
+    width: 9px;
+    height: 9px;
+}}
+
+QSpinBox::down-arrow {{
+    image: url("{_icon('chevron', C['subtext0'])}");
+    width: 9px;
+    height: 9px;
 }}
 
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
@@ -728,6 +751,200 @@ QTabBar#SceneTabs::tab:selected {{
 QTabBar#SceneTabs::tab:hover:!selected {{
     color: {C["text"]};
 }}
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   HAUPTFENSTER (Seitenleiste, Arbeitsfläche, Inspektor, Katalog)
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+QFrame#Sidebar, QFrame#CatalogPanel, QListWidget#PrefNav {{
+    background: {C["side"]};
+    border: none;
+}}
+
+QFrame#Sidebar {{ border-right: 1px solid {C["border"]}; }}
+QFrame#CatalogPanel {{ border-left: 1px solid {C["border"]}; }}
+QListWidget#PrefNav {{ border-right: 1px solid {C["border"]}; padding: 12px 8px; }}
+
+QLabel#SectionLabel {{
+    color: {C["overlay1"]};
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding-left: 4px;
+}}
+
+QListWidget#PageList, QListWidget#PrefNav {{
+    background: transparent;
+    border: none;
+    padding: 0;
+    outline: none;
+}}
+
+QListWidget#PageList::item, QListWidget#PrefNav::item {{
+    color: {C["text"]};
+    padding: 5px 6px;
+    border-radius: 7px;
+    margin: 1px 0;
+}}
+
+QListWidget#PageList::item:selected, QListWidget#PrefNav::item:selected {{
+    background: {C["accentSoft"]};
+    color: {C["mauve"]};
+    font-weight: 600;
+}}
+
+QListWidget#PageList::item:hover:!selected, QListWidget#PrefNav::item:hover:!selected {{
+    background: {C["hover"]};
+}}
+
+QFrame#Canvas, QStackedWidget#SceneStack, QScrollArea#CanvasScroll,
+QScrollArea#CanvasScroll > QWidget > QWidget {{
+    background: {C["canvas"]};
+}}
+
+QLabel#PageTitle {{
+    font-size: 19px;
+    font-weight: 700;
+    color: {C["text"]};
+}}
+
+QLabel#Chip, QPushButton#ChipButton {{
+    background: {C["mantle"]};
+    color: {C["subtext0"]};
+    border: 1px solid {C["border"]};
+    border-radius: 11px;
+    padding: 3px 10px;
+    font-size: 11px;
+    min-height: 0;
+}}
+
+QPushButton#ChipButton:hover {{ color: {C["text"]}; border-color: {C["mauve"]}; }}
+QPushButton#ChipButton[active="true"] {{ color: {C["mauve"]}; background: {C["accentSoft"]}; border-color: transparent; }}
+
+QFrame#Inspector, QScrollArea#InspectorScroll, QScrollArea#InspectorScroll > QWidget > QWidget {{
+    background: {C["mantle"]};
+}}
+
+QScrollArea#InspectorScroll {{ border-top: 1px solid {C["border"]}; }}
+
+QFrame#Inspector QDialog, QFrame#Inspector QScrollArea, QFrame#Inspector QScrollArea > QWidget > QWidget {{
+    background: {C["mantle"]};
+}}
+
+QFrame#Inspector QGroupBox {{
+    background: {C["base"]};
+}}
+
+QLabel#EmptyHint {{
+    color: {C["overlay1"]};
+    font-size: 13px;
+    padding: 40px;
+}}
+
+QTreeWidget#Catalog {{
+    background: transparent;
+    border: none;
+    outline: none;
+    font-size: 12px;
+}}
+
+QTreeWidget#Catalog::item {{
+    padding: 4px 2px;
+    border-radius: 6px;
+    color: {C["text"]};
+}}
+
+QTreeWidget#Catalog::item:hover {{ background: {C["hover"]}; }}
+QTreeWidget#Catalog::item:selected {{ background: {C["accentSoft"]}; color: {C["text"]}; }}
+QTreeWidget#Catalog::branch {{ background: transparent; image: none; border: none; }}
+
+QFrame#Segment {{
+    background: {C["side"]};
+    border: 1px solid {C["border"]};
+    border-radius: 8px;
+}}
+
+QPushButton#SegButton {{
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: {C["subtext0"]};
+    padding: 4px 14px;
+    min-height: 0;
+    font-weight: 600;
+}}
+
+QPushButton#SegButton:checked {{
+    background: {C["mantle"]};
+    color: {C["text"]};
+    border: 1px solid {C["border"]};
+}}
+
+QPushButton#ToolButton {{
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    color: {C["subtext0"]};
+    font-size: 15px;
+    padding: 0;
+    min-height: 0;
+}}
+
+QPushButton#ToolButton:hover {{ background: {C["hover"]}; color: {C["text"]}; }}
+
+QLabel#SyncPill {{
+    color: {C["subtext0"]};
+    background: {C["hover"]};
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#SyncPill[ok="true"] {{ color: {C["green"]}; background: {C["okSoft"]}; }}
+
+QWidget#ButtonSlot[selected="true"] {{
+    border: 2.5px solid {C["mauve"]};
+}}
+
+QWidget#NavButtonSlot[selected="true"] {{
+    border: 2px solid {C["mauve"]};
+}}
+
+QTableWidget {{
+    background: {C["mantle"]};
+    border: 1px solid {C["border"]};
+    border-radius: 8px;
+    gridline-color: {C["border"]};
+    selection-background-color: {C["accentSoft"]};
+    selection-color: {C["text"]};
+    outline: none;
+}}
+
+QTableWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {C["border"]}; }}
+
+QHeaderView::section {{
+    background: {C["mantle"]};
+    color: {C["overlay1"]};
+    border: none;
+    border-bottom: 1px solid {C["border"]};
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QSplitter::handle {{ background: {C["border"]}; }}
+
+QMenu {{
+    background: {C["mantle"]};
+    color: {C["text"]};
+    border: 1px solid {C["border"]};
+    border-radius: 8px;
+    padding: 4px;
+}}
+
+QMenu::item {{ padding: 5px 16px; border-radius: 5px; }}
+QMenu::item:selected {{ background: {C["mauve"]}; color: #FFFFFF; }}
 
 /* Ereignis-Log: bewusst immer dunkel wie ein Terminal (farbige Präfixe) */
 QTextEdit#LogView {{

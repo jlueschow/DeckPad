@@ -357,3 +357,69 @@ def make_strip_image(labels: list, size: tuple = (800, 112), rotation: int = 180
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
+
+
+# ── Status-Tasten (Überwachung, Umschalter, Timer, Mikrofon) ─────────────────────
+_STATE_COLORS = {
+    "ok":      ((48, 209, 88),  (16, 16, 18)),
+    "warn":    ((255, 159, 10), (42, 29, 8)),
+    "bad":     ((255, 69, 58),  (44, 14, 13)),
+    "unknown": ((110, 110, 118), (20, 20, 24)),
+    "on":      ((10, 132, 255), (12, 32, 62)),
+    "off":     ((90, 90, 98),   (18, 18, 22)),
+}
+
+
+def _font(px: int):
+    try:
+        return ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", px)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def _font_bold(px: int):
+    try:
+        return ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", px, index=1)
+    except Exception:
+        return _font(px)
+
+
+def _fit(draw, text: str, px: int, max_w: int, bold=False):
+    f = (_font_bold if bold else _font)(px)
+    while px > 9 and draw.textlength(text, font=f) > max_w:
+        px -= 1
+        f = (_font_bold if bold else _font)(px)
+    if draw.textlength(text, font=f) > max_w:
+        while len(text) > 1 and draw.textlength(text + "…", font=f) > max_w:
+            text = text[:-1]
+        text += "…"
+    return text, f
+
+
+def make_status_icon(title: str, value: str, sub: str = "", state: str = "unknown",
+                     for_device: bool = True, size: int = ICON_SIZE, rotation: int = -90) -> bytes:
+    """
+    Status-Taste: Titel oben, großer Wert in der Mitte, Unterzeile, farbiger Balken unten.
+    state: ok | warn | bad | unknown | on | off
+    """
+    bar, bg = _STATE_COLORS.get(state, _STATE_COLORS["unknown"])
+    k = size / ICON_SIZE
+    img = Image.new("RGB", (size, size), bg)
+    draw = ImageDraw.Draw(img)
+    pad = round(5 * k)
+    w = size - 2 * pad
+    if title:
+        t, f = _fit(draw, title, round(10 * k), w)
+        draw.text((size // 2, round(10 * k)), t, font=f, fill=(190, 190, 198), anchor="mm")
+    v, f = _fit(draw, value or "", round(19 * k), w, bold=True)
+    draw.text((size // 2, round(36 * k) if sub else round(40 * k)), v, font=f,
+              fill=(255, 255, 255), anchor="mm")
+    if sub:
+        s, f = _fit(draw, sub, round(9 * k), w)
+        draw.text((size // 2, round(55 * k)), s, font=f, fill=(150, 150, 160), anchor="mm")
+    draw.rectangle([0, size - round(5 * k), size, size], fill=bar)
+    if for_device:
+        img = img.rotate(rotation, expand=False)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()

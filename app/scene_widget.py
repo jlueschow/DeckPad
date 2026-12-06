@@ -32,7 +32,7 @@ KNOB_D_SMALL = 52   # Kleine Regler (unten rechts, nebeneinander)
 
 # ── Icon-Rendering für UI-Vorschau ─────────────────────────────────────────────
 
-def _icon_to_pixmap(btn: dict, size: int = ICON_DISP) -> QPixmap:
+def _icon_to_pixmap(btn: dict, size: int = ICON_DISP, key: str = "preview") -> QPixmap:
     """
     Rendert ein Button-Icon als QPixmap für die UI-Anzeige.
     Kein Gerätedrehung — natürliche Orientierung.
@@ -42,7 +42,11 @@ def _icon_to_pixmap(btn: dict, size: int = ICON_DISP) -> QPixmap:
     label = btn.get("label", "")
 
     try:
-        if itype == "app":
+        import runtime
+        dyn = runtime.render(btn, key, 152, 0, for_device=False)
+        if dyn:
+            data = dyn
+        elif itype == "app":
             data = load_app_icon(icon["path"], for_device=False)
         elif itype == "file":
             path = icon.get("path", "")
@@ -83,8 +87,10 @@ class ButtonSlot(QWidget):
     """
     clicked_edit   = Signal(dict)
     swap_requested = Signal(int, int)   # (source_index, target_index)
+    template_dropped = Signal(int, dict)  # (Ziel-Index, Vorlage aus dem Aktionskatalog)
 
     _DRAG_MIME = "application/x-deckpad-button"
+    TEMPLATE_MIME = "application/x-deckpad-template"
 
     def __init__(self, btn_data: dict, parent=None):
         super().__init__(parent)
@@ -96,6 +102,7 @@ class ButtonSlot(QWidget):
         self.setObjectName("ButtonSlot")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAcceptDrops(True)
+        self._key = "preview"
         self._setup_ui()
         self._refresh()
 
@@ -124,10 +131,23 @@ class ButtonSlot(QWidget):
         self._data = btn_data
         self._refresh()
 
+    def set_key(self, key: str):
+        self._key = key
+
+    def refresh_dynamic(self):
+        import runtime
+        if runtime.dynamic_kind(self._data):
+            self._refresh()
+
     def _refresh(self):
+        import runtime
         label = self._data.get("label", "")
-        pm = _icon_to_pixmap(self._data)
+        dyn = bool(runtime.dynamic_kind(self._data))
+        size = SLOT_W - 12 if dyn else ICON_DISP
+        pm = _icon_to_pixmap(self._data, size=size, key=self._key)
+        self._icon_label.setFixedSize(size, size)
         self._icon_label.setPixmap(pm)
+        self._text_label.setVisible(not dyn)   # Status-Tasten tragen ihre Beschriftung im Bild
         display = label if len(label) <= 9 else label[:8] + "…"
         self._text_label.setText(display)
         idx = self._data.get("index", "?")
@@ -180,6 +200,10 @@ class ButtonSlot(QWidget):
     # ── Drop-Ziel ──────────────────────────────────────────────────────────────
 
     def dragEnterEvent(self, event):
+        if event.mimeData().hasFormat(self.TEMPLATE_MIME):
+            self._set_drop_highlight(True)
+            event.acceptProposedAction()
+            return
         if event.mimeData().hasFormat(self._DRAG_MIME):
             try:
                 src_idx = int(bytes(event.mimeData().data(self._DRAG_MIME)).decode())
@@ -198,6 +222,16 @@ class ButtonSlot(QWidget):
 
     def dropEvent(self, event):
         self._set_drop_highlight(False)
+        if event.mimeData().hasFormat(self.TEMPLATE_MIME):
+            import json
+            try:
+                tpl = json.loads(bytes(event.mimeData().data(self.TEMPLATE_MIME)).decode())
+            except Exception:
+                event.ignore()
+                return
+            self.template_dropped.emit(self._data["index"], tpl)
+            event.acceptProposedAction()
+            return
         if event.mimeData().hasFormat(self._DRAG_MIME):
             try:
                 src_idx = int(bytes(event.mimeData().data(self._DRAG_MIME)).decode())
@@ -210,6 +244,11 @@ class ButtonSlot(QWidget):
             event.acceptProposedAction()
         else:
             event.ignore()
+
+    def set_selected(self, on: bool):
+        self.setProperty("selected", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def _set_drop_highlight(self, on: bool):
         self.setProperty("dropTarget", on)
@@ -295,6 +334,11 @@ class NavButtonSlot(QWidget):
             self.clicked_edit.emit(self._data)
         super().mousePressEvent(event)
 
+    def set_selected(self, on: bool):
+        self.setProperty("selected", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
     def enterEvent(self, event):
         self.setProperty("hovered", True)
         self.style().unpolish(self)
@@ -355,7 +399,12 @@ class KnobSlot(QWidget):
         layout.addWidget(self._circle, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._label,  0, Qt.AlignmentFlag.AlignCenter)
 
+    def set_selected(self, on: bool):
+        self._selected = on
+        self._refresh_circle_style(highlight=False)
+
     def _refresh_circle_style(self, highlight: bool = False):
+        highlight = highlight or getattr(self, "_selected", False)
         r  = self._d // 2
         fs = max(11, self._d // 5)
         border_color = C["mauve"] if highlight else D["knobEdge"]
@@ -474,7 +523,19 @@ class StripZoneSlot(NavButtonSlot):
         live = self._data.get("live")
         if live:
             import livedata
-            label = "Live: " + dict(livedata.LIVE_KINDS).get(live, live).replace("Claude Code: ", "")
+            try:
+                val = livedata.get(live)
+            except Exception:
+                val = None
+            if val:
+                title, value, _frac = val
+                self._sym_label.setText(title if len(title) <= 16 else title[:15] + "…")
+                self._text_label.setText(value if len(value) <= 16 else value[:15] + "…")
+                self.setToolTip(f"<b>Touch-Leiste, Zone {zone}</b><br>Live: {title}"
+                                "<br><i>Klicken zum Bearbeiten</i>")
+                return
+            label = "Live: " + dict(livedata.kinds()).get(live, live).replace(
+                "Claude Code: ", "").replace("Überwachung: ", "")
         elif not label and action:
             label = {"scene_next": "Nächste Seite", "scene_prev": "Vorherige Seite",
                      "scene_home": "Erste Seite"}.get(action.get("type", ""), action.get("name", ""))
@@ -512,10 +573,15 @@ class SceneWidget(QWidget):
     delete_requested          = Signal()
     rename_requested          = Signal()
     save_to_library_requested = Signal()
+    template_dropped          = Signal(int, dict)   # (btn_index, Vorlage)
 
     def __init__(self, scene_data: dict, parent=None, show_scene_actions: bool = True,
-                 profile: "devices.DeviceProfile | None" = None):
+                 profile: "devices.DeviceProfile | None" = None, show_name: bool = True,
+                 centered: bool = False, scene_index: int = None):
         super().__init__(parent)
+        self._show_name   = show_name
+        self._centered    = centered
+        self._scene_index = scene_index
         self._profile            = profile or devices.active()
         self._scene              = scene_data
         self._btn_slots          = {}
@@ -582,10 +648,15 @@ class SceneWidget(QWidget):
                 data = buttons.get(idx, {"index": idx, "label": "",
                                          "icon": None, "action": None})
                 slot = ButtonSlot(data)
+                if self._scene_index is not None:
+                    import runtime
+                    slot.set_key(runtime.key(self._scene_index, idx))
+                    slot._refresh()
                 slot.clicked_edit.connect(
                     lambda d, i=idx: self.button_edit_requested.emit(i, d)
                 )
                 slot.swap_requested.connect(self.buttons_swapped)
+                slot.template_dropped.connect(self.template_dropped)
                 self._btn_slots[idx] = slot
                 grid.addWidget(slot, row, col)
 
@@ -614,7 +685,7 @@ class SceneWidget(QWidget):
             knobs_all = {k["index"]: k for k in self._scene.get("knobs", [])}
             for idx in range(1, prof.knobs + 1):
                 data = knobs_all.get(idx, {"index": idx, "label": "—", "action": None})
-                slot = KnobSlot(data, diameter=KNOB_D_LARGE)
+                slot = KnobSlot(data, diameter=64)
                 slot.clicked_edit.connect(lambda d, i=idx: self.knob_edit_requested.emit(i, d))
                 slot.swap_requested.connect(self.knobs_swapped)
                 self._knob_slots[idx] = slot
@@ -690,10 +761,17 @@ class SceneWidget(QWidget):
         frame_row = QHBoxLayout()
         frame_row.setContentsMargins(0, 0, 0, 0)
         frame_row.setSpacing(0)
+        if self._centered:
+            frame_row.addStretch()
         frame_row.addWidget(frame)
         frame_row.addStretch()
         main.addLayout(frame_row)
         main.addStretch()
+        if not self._show_name:
+            for i in range(name_row.count()):
+                w = name_row.itemAt(i).widget()
+                if w:
+                    w.hide()
 
         # ── Untere Aktionsleiste: nur in Szenen-Ansicht (nicht in Bibliothek) ──
         if self._show_scene_actions:
@@ -716,6 +794,20 @@ class SceneWidget(QWidget):
             del_row.addWidget(del_btn)
 
             main.addLayout(del_row)
+
+    def set_selected(self, kind: str = None, index=None):
+        """Markiert den gewählten Slot (kind: button | knob | strip | nav), None = keiner."""
+        for k, slots in (("button", self._btn_slots), ("knob", self._knob_slots),
+                         ("strip", self._strip_slots), ("nav", self._nav_slots)):
+            for i, slot in slots.items():
+                slot.set_selected(k == kind and i == index)
+
+    def refresh_dynamic(self):
+        for slot in self._btn_slots.values():
+            slot.refresh_dynamic()
+        for zslot in self._strip_slots.values():
+            if zslot._data.get("live"):
+                zslot._refresh()
 
     def refresh_scene(self, scene_data: dict):
         """Aktualisiert alle Slots mit neuen Szenen-Daten."""

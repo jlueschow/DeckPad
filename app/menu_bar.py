@@ -88,6 +88,23 @@ class MenuBarApp(QObject):
 
         self._setup_tray()
 
+        # Überwachung (Ping, HTTP, …) und Timer-Mitteilungen
+        import monitoring, runtime
+        self._monitor = monitoring.get()
+        self._monitor.alert.connect(self._notify)
+        self._monitor.state_changed.connect(lambda *_: self._rebuild_menu())
+        self._monitor.start()
+        runtime.on_timer_done(lambda label: self._notify(f"{label} abgelaufen", "DeckPad-Timer"))
+
+        # Automatischer Seitenwechsel nach aktiver App
+        self._auto_prev = None       # Seite vor dem automatischen Wechsel
+        self._auto_scene = None      # automatisch gewählte Seite
+        self._front_app = ""
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(1000)
+        self._auto_timer.timeout.connect(self._check_front_app)
+        self._auto_timer.start()
+
         QTimer.singleShot(400, self._init_config_window)
         QTimer.singleShot(800, self._start_hid)
 
@@ -121,6 +138,27 @@ class MenuBarApp(QObject):
         status_action = menu.addAction(f"⬤  {self._status_text}")
         status_action.setEnabled(False)
         menu.addSeparator()
+
+        # Überwachung: Störungen einzeln, der Rest zusammengefasst
+        try:
+            rows = self._monitor.summary() if hasattr(self, "_monitor") else []
+        except Exception:
+            rows = []
+        if rows:
+            hdr = menu.addAction("Überwachung")
+            hdr.setEnabled(False)
+            fine = 0
+            for name, value, state in rows:
+                if state in ("bad", "warn"):
+                    sym = "✕" if state == "bad" else "!"
+                    a = menu.addAction(f"    {sym}  {name}: {value}")
+                    a.triggered.connect(self._show_config)
+                else:
+                    fine += 1
+            if fine:
+                a = menu.addAction(f"    ✓  {fine} in Ordnung")
+                a.setEnabled(False)
+            menu.addSeparator()
 
         # Szenen
         for i, scene in enumerate(scenes):
@@ -205,6 +243,7 @@ class MenuBarApp(QObject):
         self._hid_thread.knob_turned.connect(self._on_knob_action)
         self._hid_thread.knob_pressed.connect(self._on_knob_press_action)
         self._hid_thread.strip_tapped.connect(self._on_strip_action)
+        self._hid_thread.button_long_pressed.connect(self._on_button_long)
         self._hid_thread.open_config_requested.connect(self._show_config)
         self._hid_thread.device_changed.connect(self._on_device_changed)
         self._hid_thread.start()
@@ -249,11 +288,79 @@ class MenuBarApp(QObject):
         buttons = scenes[si].get("buttons", [])
         btn = next((b for b in buttons if b["index"] == btn_index), None)
         if btn and btn.get("action"):
+            import runtime
             if btn["action"].get("type") == "open_config":
                 self._show_config()
-            else:
-                if self._run_action:
-                    self._run_action(btn["action"])
+            elif self._run_action and runtime.press(btn, runtime.key(si, btn_index), self._run_action):
+                if self._hid_thread:
+                    self._hid_thread.refresh_dynamic()   # neuen Zustand sofort zeigen
+            elif self._run_action:
+                self._run_action(btn["action"])
+
+    @Slot(int)
+    def _on_button_long(self, btn_index: int):
+        config = cfg.get()
+        si = config.get("active_scene", 0)
+        scenes = config.get("scenes", [])
+        if si >= len(scenes):
+            return
+        btn = next((b for b in scenes[si].get("buttons", []) if b["index"] == btn_index), None)
+        action = (btn or {}).get("long_action")
+        if not action:
+            return
+        if action.get("type") == "open_config":
+            self._show_config()
+        elif self._run_action:
+            self._run_action(action)
+            if self._hid_thread:
+                self._hid_thread.refresh_dynamic()
+
+    # ── Mitteilungen ───────────────────────────────────────────────────────────
+
+    def _notify(self, title: str, text: str):
+        try:
+            self._tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information, 6000)
+        except Exception:
+            pass
+
+    # ── Automatischer Seitenwechsel nach aktiver App ───────────────────────────
+
+    def _frontmost_app(self) -> str:
+        if sys.platform != "darwin":
+            return ""
+        try:
+            from AppKit import NSWorkspace
+            app = NSWorkspace.sharedWorkspace().frontmostApplication()
+            return str(app.localizedName()) if app else ""
+        except Exception:
+            return ""
+
+    def _check_front_app(self):
+        name = self._frontmost_app()
+        if not name or name == self._front_app or name == "DeckPad":
+            return
+        self._front_app = name
+        config = cfg.get()
+        scenes = config.get("scenes", [])
+        active = config.get("active_scene", 0)
+        low = name.lower()
+        target = next((i for i, sc in enumerate(scenes)
+                       if (sc.get("auto_app") or "").strip().lower() == low), None)
+        if target is not None:
+            if target != active:
+                if self._auto_scene is None:
+                    self._auto_prev = active
+                self._auto_scene = target
+                log(f"auto ▶ {name} aktiv → Seite {scenes[target].get('name')}")
+                self._switch_scene(target)
+        elif self._auto_scene is not None:
+            # App verlassen: zurück zur vorherigen Seite, sofern niemand von Hand gewechselt hat
+            if active == self._auto_scene and self._auto_prev is not None \
+                    and self._auto_prev < len(scenes):
+                log("auto ▶ zurück zur vorherigen Seite")
+                self._switch_scene(self._auto_prev)
+            self._auto_scene = None
+            self._auto_prev = None
 
     @Slot(int, int)
     def _on_knob_action(self, knob_index: int, direction: int):

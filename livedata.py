@@ -112,8 +112,24 @@ def _tokens_value(key: str):
     return val
 
 
+def kinds() -> list:
+    """Feste Live-Werte plus alle Quellen der Überwachung ("mon:<id>")."""
+    out = list(LIVE_KINDS)
+    try:
+        import monitoring
+        for s in monitoring.get().sources():
+            out.append((f"mon:{s['id']}", "Überwachung: " + (s.get("name") or s.get("target") or "?")))
+    except Exception:
+        pass
+    return out
+
+
 def get(kind: str):
     """(Titel, Wert-Text, Füllgrad oder None). Unbekannte Art → None."""
+    if kind.startswith("mon:"):
+        import monitoring
+        title, value, sub, state = monitoring.get().display(kind[4:])
+        return title, value, None
     if kind == "cpu":
         p = psutil.cpu_percent(interval=None)
         return "CPU", f"{p:.0f} %", p / 100

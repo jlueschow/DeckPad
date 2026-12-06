@@ -1,70 +1,433 @@
 """
-ConfigWindow — Hauptfenster der AKP03E-Konfigurationsapp.
-Tabs: Meine Szenen | Seiten-Bibliothek | Button-Bibliothek | Einstellungen
+ConfigWindow — Hauptfenster von DeckPad.
+
+Aufbau (wie das Stream-Deck-Programm):
+  Kopfleiste   Gerätewahl, Sync-Status, Hell/Dunkel, Ereignis-Log, Einstellungen
+  links        Seitenliste (Ziehen = sortieren, Rechtsklick = Optionen), Bibliothek
+  Mitte oben   Gerät mit Live-Vorschau; Klick wählt aus, Ziehen tauscht
+  Mitte unten  Inspektor: Editor der gewählten Taste/Regler/Zone, eingebettet statt Dialog
+  rechts       Aktionskatalog mit Suche; Eintrag auf eine Taste ziehen oder doppelklicken
+
+Änderungen gehen sofort aufs Gerät (scene_changed). Die öffentliche Schnittstelle für
+menu_bar.py ist unverändert: scene_changed, brightness_changed, device_mode_changed,
+set_hid_thread, update_device_status, select_scene, on_device_changed.
 """
 
-import sys, os
+import copy
+import json
+import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QTabWidget,
-    QLabel, QPushButton, QSlider, QFrame, QScrollArea, QSizePolicy,
-    QStackedWidget, QInputDialog, QMessageBox, QSpacerItem, QGroupBox,
-    QFormLayout, QTabBar, QCheckBox, QLineEdit, QComboBox
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+    QStackedWidget, QInputDialog, QMessageBox, QSplitter, QListWidget, QListWidgetItem,
+    QTreeWidget, QTreeWidgetItem, QLineEdit, QMenu, QAbstractItemView, QScrollArea,
+    QButtonGroup, QDialog, QSizePolicy, QApplication, QGroupBox,
 )
-from PySide6.QtCore import Qt, Signal, QSize
-from PySide6.QtGui import QFont, QIcon, QPixmap, QColor
+from PySide6.QtCore import Qt, Signal, QSize, QTimer, QMimeData
+from PySide6.QtGui import QIcon, QPixmap, QColor, QPainter, QKeySequence, QShortcut
 
 import devices
 from config.config_manager import cfg
-from app.scene_widget import SceneWidget
+from app.scene_widget import SceneWidget, ButtonSlot
 from app.button_editor import ButtonEditorDialog, KnobEditorDialog, NavButtonEditorDialog
 from app.library_panel import PageLibraryPanel, ButtonLibraryPanel
-from app.styles import C
+from app.styles import C, D
 
 
-# ── ConfigWindow ───────────────────────────────────────────────────────────────
+# ── Aktionskatalog ─────────────────────────────────────────────────────────────
+# (Kategorie, [(Name, Beschreibung, Vorlage)]); die Vorlage wird in die Taste übernommen.
+CATALOG = [
+    ("Überwachung", [
+        ("Status-Anzeige", "Ping, Web-Dienst, Befehl, Durchsatz",
+         {"icon": {"type": "monitor", "source": ""}, "action": None}),
+    ]),
+    ("Abläufe", [
+        ("Mehrfach-Aktion", "Schritte mit Pausen", {"action": {"type": "multi", "steps": []}}),
+        ("Umschalter", "zwei Zustände, zwei Aktionen",
+         {"action": {"type": "toggle", "label_a": "Aus", "label_b": "An"}}),
+        ("Timer", "Restzeit auf der Taste", {"label": "Timer", "action": {"type": "timer", "seconds": 300}}),
+        ("Stoppuhr", "Zeit messen", {"label": "Stoppuhr", "action": {"type": "stopwatch"}}),
+    ]),
+    ("Dante", [
+        ("Routing-Preset", "mehrere Routen auf einen Druck",
+         {"action": {"type": "dante_route", "routes": []}}),
+        ("Empfänger trennen", "alle RX-Kanäle frei",
+         {"label": "Trennen", "action": {"type": "dante_clear", "devices": ""}}),
+        ("Voice Control", "Aufnahme mit Statusanzeige",
+         {"label": "Voice", "icon": {"type": "dante_status"}, "action": {"type": "dante_voice_toggle"}}),
+    ]),
+    ("Smart Home", [
+        ("Home Assistant", "Dienst auslösen", {"action": {"type": "ha_service", "service": ""}}),
+    ]),
+    ("System", [
+        ("App öffnen", "", {"action": {"type": "open_app", "name": ""}}),
+        ("Tastenkürzel", "", {"action": {"type": "shortcut", "keys": ""}}),
+        ("URL öffnen", "", {"action": {"type": "open_url", "url": ""}}),
+        ("Terminal-Befehl", "", {"action": {"type": "shell", "command": ""}}),
+        ("Mikrofon stumm", "mit Anzeige", {"label": "Mikro", "action": {"type": "mic_mute"}}),
+        ("Einstellungen öffnen", "", {"label": "DeckPad", "action": {"type": "open_config"}}),
+    ]),
+    ("Seiten", [
+        ("Nächste Seite", "", {"label": "Weiter", "action": {"type": "scene_next"}}),
+        ("Vorherige Seite", "", {"label": "Zurück", "action": {"type": "scene_prev"}}),
+        ("Erste Seite", "", {"label": "Start", "action": {"type": "scene_home"}}),
+    ]),
+]
+_CAT_COLORS = {"Überwachung": "#2E9E55", "Abläufe": "#D9822B", "Dante": "#0FA3C9",
+               "Smart Home": "#7B5BD6", "System": "#2F74D9", "Seiten": "#6E6E76",
+               "Vorlagen": "#8A8A8F"}
+TEMPLATE_MIME = ButtonSlot.TEMPLATE_MIME
 
-class ConfigWindow(QMainWindow):
-    """Haupt-Konfigurationsfenster."""
-    scene_changed     = Signal(int)   # Szene muss auf Gerät hochgeladen werden
-    brightness_changed = Signal(int)   # Helligkeit geändert
-    device_mode_changed = Signal(str)  # Modellwahl in den Einstellungen: "auto" oder Profil-ID
+
+def _dot_icon(color: str, size: int = 22) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor(color))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(2, 2, size - 4, size - 4, 6, 6)
+    p.end()
+    return QIcon(pm)
+
+
+def _page_thumb(scene: dict, prof) -> QIcon:
+    """Kleine Vorschau einer Seite: belegte Tasten farbig."""
+    cols, rows = prof.key_cols, prof.key_rows
+    w, h = 40, 28
+    pm = QPixmap(w, h)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor(D["body"]))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(0, 0, w, h, 4, 4)
+    buttons = {b["index"]: b for b in scene.get("buttons", [])}
+    cw, ch = (w - 6) / cols, (h - 6) / rows
+    for r in range(rows):
+        for c in range(cols):
+            b = buttons.get(r * cols + c + 1, {})
+            icon_t = (b.get("icon") or {}).get("type")
+            atype = (b.get("action") or {}).get("type")
+            if icon_t == "monitor":
+                col = "#2E9E55"
+            elif atype in ("dante_route", "dante_clear", "dante_voice_toggle"):
+                col = "#0FA3C9"
+            elif atype or b.get("label"):
+                col = "#3A6FC4"
+            else:
+                col = "#34343A"
+            p.setBrush(QColor(col))
+            p.drawRoundedRect(int(3 + c * cw + 0.5), int(3 + r * ch + 0.5),
+                              int(cw - 1.5), int(ch - 1.5), 1.5, 1.5)
+    p.end()
+    return QIcon(pm)
+
+
+# ── Seitenliste ────────────────────────────────────────────────────────────────
+
+class _PageList(QListWidget):
+    moved = Signal(int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        cfg.get()   # lädt die Config und setzt damit das aktive Geräteprofil
-        self.setWindowTitle(f"{devices.active().name} Konfiguration")
-        self.setMinimumSize(880, 620)
-        self.resize(980, 680)
-        # Stylesheet wird global via app.setStyleSheet() in app_main.py gesetzt
-        self._hid_thread = None   # wird von aussen gesetzt
-        self._connected  = False
+        self.setObjectName("PageList")
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setIconSize(QSize(40, 28))
+        self.setSpacing(1)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._drag_from = -1
+
+    def startDrag(self, actions):
+        self._drag_from = self.currentRow()
+        super().startDrag(actions)
+
+    def dropEvent(self, event):
+        super().dropEvent(event)
+        to = self.currentRow()
+        if self._drag_from >= 0 and to >= 0 and to != self._drag_from:
+            self.moved.emit(self._drag_from, to)
+        self._drag_from = -1
+
+
+# ── Katalog ────────────────────────────────────────────────────────────────────
+
+class _Catalog(QTreeWidget):
+    activated_template = Signal(dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Catalog")
+        self.setHeaderHidden(True)
+        self.setIndentation(8)
+        self.setIconSize(QSize(22, 22))
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.itemDoubleClicked.connect(self._on_double)
+        self.reload()
+
+    def _header_item(self, text: str) -> QTreeWidgetItem:
+        top = QTreeWidgetItem([text.upper()])
+        top.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        f = top.font(0)
+        f.setBold(True)
+        f.setPointSize(10)
+        top.setFont(0, f)
+        top.setForeground(0, QColor(C["overlay1"]))
+        return top
+
+    def reload(self):
+        self.clear()
+        for cat, entries in CATALOG:
+            top = self._header_item(cat)
+            self.addTopLevelItem(top)
+            for name, desc, tpl in entries:
+                it = QTreeWidgetItem([name if not desc else f"{name}\n{desc}"])
+                it.setIcon(0, _dot_icon(_CAT_COLORS.get(cat, "#666")))
+                it.setData(0, Qt.ItemDataRole.UserRole, json.dumps(tpl))
+                it.setToolTip(0, f"{name}: auf eine Taste ziehen oder doppelklicken")
+                top.addChild(it)
+            top.setExpanded(True)
+        # Vorlagen aus der Button-Bibliothek
+        try:
+            lib = cfg.load_buttons().get("categories", [])
+        except Exception:
+            lib = []
+        if lib:
+            top = self._header_item("Vorlagen")
+            self.addTopLevelItem(top)
+            for cat in lib:
+                sub = QTreeWidgetItem([cat.get("name", "?")])
+                sub.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                top.addChild(sub)
+                for b in cat.get("buttons", []):
+                    tpl = {k: copy.deepcopy(b.get(k)) for k in ("label", "icon", "action") if k in b}
+                    it = QTreeWidgetItem([b.get("label") or "?"])
+                    it.setIcon(0, _dot_icon(_CAT_COLORS["Vorlagen"]))
+                    it.setData(0, Qt.ItemDataRole.UserRole, json.dumps(tpl))
+                    sub.addChild(it)
+            top.setExpanded(False)
+
+    def filter(self, text: str):
+        text = text.strip().lower()
+        for i in range(self.topLevelItemCount()):
+            top = self.topLevelItem(i)
+            any_vis = self._filter_item(top, text)
+            top.setHidden(bool(text) and not any_vis)
+            if text:
+                top.setExpanded(True)
+
+    def _filter_item(self, item, text) -> bool:
+        if item.childCount() == 0:
+            vis = not text or text in item.text(0).lower()
+            item.setHidden(not vis)
+            return vis
+        any_vis = False
+        for j in range(item.childCount()):
+            any_vis |= self._filter_item(item.child(j), text)
+        if item.parent() is not None:
+            item.setHidden(bool(text) and not any_vis)
+            if text and any_vis:
+                item.setExpanded(True)
+        return any_vis
+
+    def mimeData(self, items):
+        mime = QMimeData()
+        if items and items[0].data(0, Qt.ItemDataRole.UserRole):
+            mime.setData(TEMPLATE_MIME, items[0].data(0, Qt.ItemDataRole.UserRole).encode())
+        return mime
+
+    def mimeTypes(self):
+        return [TEMPLATE_MIME]
+
+    def _on_double(self, item, _col):
+        raw = item.data(0, Qt.ItemDataRole.UserRole)
+        if raw:
+            self.activated_template.emit(json.loads(raw))
+
+
+# ── Inspektor ──────────────────────────────────────────────────────────────────
+
+class _Inspector(QFrame):
+    """Eingebetteter Editor der gewählten Taste. applied(kind, index, data) nach „Übernehmen“."""
+    applied = Signal(str, object, dict)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Inspector")
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(0)
+        self._editor = None
+        self._ctx = None
+        self._empty = QLabel("Taste, Regler oder Leistenzone anklicken, um sie hier zu bearbeiten.\n"
+                             "Aktionen aus dem Katalog rechts auf eine Taste ziehen.")
+        self._empty.setObjectName("EmptyHint")
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._lay.addWidget(self._empty)
+
+    def clear(self):
+        if self._editor is not None:
+            try:
+                self._editor.finished.disconnect(self._on_finished)
+            except Exception:
+                pass
+            self._editor.hide()
+            self._editor.deleteLater()
+            self._editor = None
+        self._ctx = None
+        self._empty.show()
+
+    def edit(self, kind: str, index, data: dict, title: str):
+        self.clear()
+        self._ctx = (kind, index, copy.deepcopy(data), title)
+        if kind == "button":
+            dlg = ButtonEditorDialog(data, None)
+        elif kind == "knob":
+            dlg = KnobEditorDialog(data, None)
+        else:
+            dlg = NavButtonEditorDialog(data, None)
+        # Als eingebettetes Widget statt Dialog
+        dlg._fit_to_content = lambda: None
+        dlg._set_wide_layout = lambda wide: None
+        dlg.setParent(self, Qt.WindowType.Widget)
+        dlg.setMinimumSize(0, 0)
+        dlg.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        if hasattr(dlg, "_splitter") and dlg._splitter.count() > 1:
+            dlg._splitter.widget(1).hide()       # Bibliothek steckt jetzt im Katalog
+        self._two_columns(dlg)
+        for b in dlg.findChildren(QPushButton):
+            t = b.text()
+            if t == "Speichern":
+                b.setText("Übernehmen")
+                b.setShortcut(QKeySequence("Ctrl+Return"))
+                b.setToolTip("Übernehmen und aufs Gerät laden (⌘↩)")
+            elif t == "Abbrechen":
+                b.setText("Zurücksetzen")
+            elif t == "Slot leeren":
+                b.setText("Leeren")
+        for lbl in dlg.findChildren(QLabel):
+            if lbl.text() == "Button bearbeiten":
+                lbl.setText(title)
+        dlg.finished.connect(self._on_finished)
+        self._editor = dlg
+        self._empty.hide()
+        self._lay.addWidget(dlg)
+        dlg.show()
+
+    @staticmethod
+    def _two_columns(dlg):
+        """Gruppen nebeneinander statt untereinander (Aktion rechts, Rest links)."""
+        content = getattr(dlg, "_scroll_content", None)
+        lay = content.layout() if content else None
+        if lay is None:
+            return
+        items = []
+        while lay.count():
+            items.append(lay.takeAt(0))
+        row = QHBoxLayout()
+        row.setSpacing(20)
+        left, right = QVBoxLayout(), QVBoxLayout()
+        left.setSpacing(14)
+        right.setSpacing(14)
+        for it in items:
+            w = it.widget()
+            if w is not None and isinstance(w, QGroupBox) and (
+                    w.title().startswith("Aktion") or w.title().startswith("Drücken")):
+                right.addWidget(w)
+            elif w is not None:
+                left.addWidget(w)
+            elif it.layout() is not None:
+                left.addLayout(it.layout())
+        left.addStretch()
+        right.addStretch()
+        row.addLayout(left, 1)
+        row.addLayout(right, 1)
+        lay.setContentsMargins(22, 14, 22, 8)
+        lay.addLayout(row)
+
+    def _on_finished(self, result: int):
+        if not self._ctx:
+            return
+        kind, index, original, title = self._ctx
+        data = getattr(self._editor, "result_data", None)
+        if result == QDialog.DialogCode.Accepted and data is not None:
+            self.applied.emit(kind, index, data)   # baut den Editor mit dem neuen Stand neu auf
+        else:
+            self.edit(kind, index, original, title)   # Zurücksetzen
+
+
+# ── Hauptfenster ───────────────────────────────────────────────────────────────
+
+class ConfigWindow(QMainWindow):
+    scene_changed       = Signal(int)   # Szene muss auf Gerät hochgeladen werden
+    brightness_changed  = Signal(int)
+    device_mode_changed = Signal(str)   # "auto" oder Profil-ID
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        cfg.get()
+        self.setWindowTitle("DeckPad")
+        self.setMinimumSize(1180, 760)
+        self.resize(1440, 900)
+        self._hid_thread = None
+        self._connected = False
+        self._selected = None          # (kind, index)
+        self._scene_widgets = []
+        self._prefs = None
         self._setup_ui()
-        # Farben, die im Code gesetzt werden, beim Theme-Wechsel nachziehen
-        from app.styles import notifier
-        notifier.changed.connect(lambda _t: self.set_connected(self._connected))
         self._load_scenes()
+
+        from app.styles import notifier
+        notifier.changed.connect(self._on_theme_changed)
+
+        # Live-Vorschau dynamischer Tasten (Überwachung, Timer …)
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(1000)
+        self._live_timer.timeout.connect(self._refresh_live)
+        self._live_timer.start()
+
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self._open_prefs)
+
+    # ── Öffentliche Schnittstelle ──────────────────────────────────────────────
 
     def set_hid_thread(self, thread):
         self._hid_thread = thread
+        if self._prefs:
+            self._prefs.set_hid_thread(thread)
 
     def set_connected(self, connected: bool):
         self._connected = connected
-        if connected:
-            self._status_dot.setText("●")
-            self._status_dot.setStyleSheet(f"color: {C['green']}; font-size: 14px;")
-            self._status_lbl.setText("Verbunden")
-            self._status_lbl.setObjectName("StatusLabel")
-        else:
-            self._status_dot.setText("●")
-            self._status_dot.setStyleSheet(f"color: {C['red']}; font-size: 14px;")
-            self._status_lbl.setText("Nicht verbunden")
-            self._status_lbl.setObjectName("StatusLabelOff")
-        self.style().unpolish(self._status_lbl)
-        self.style().polish(self._status_lbl)
+        self._sync_lbl.setText("✓  Auf dem Gerät" if connected else "Nicht verbunden")
+        self._sync_lbl.setProperty("ok", connected)
+        self._sync_lbl.style().unpolish(self._sync_lbl)
+        self._sync_lbl.style().polish(self._sync_lbl)
+        self._update_footer()
 
-    # ── UI-Aufbau ──────────────────────────────────────────────────────────────
+    def update_device_status(self, connected: bool, message: str = ""):
+        self.set_connected(connected)
+        if self._prefs:
+            self._prefs.update_device_status(connected, message)
+
+    def select_scene(self, index: int):
+        """Vom Gerät aus: Seite wechseln, ohne erneut hochzuladen."""
+        if 0 <= index < self._scene_stack.count():
+            self._pages.blockSignals(True)
+            self._pages.setCurrentRow(index)
+            self._pages.blockSignals(False)
+            self._show_scene(index)
+
+    def on_device_changed(self, profile_id: str):
+        self._sync_device_buttons()
+        if self._prefs:
+            self._prefs.on_device_changed(profile_id)
+        self._load_scenes()
+
+    # ── Aufbau ─────────────────────────────────────────────────────────────────
 
     def _setup_ui(self):
         central = QWidget()
@@ -72,770 +435,607 @@ class ConfigWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        # Header-Leiste
         root.addWidget(self._make_header())
 
-        # Tabs
-        self._tabs = QTabWidget()
-        self._tabs.setDocumentMode(True)
-        self._tabs.setTabPosition(QTabWidget.TabPosition.North)
-        root.addWidget(self._tabs, 1)
+        body = QSplitter(Qt.Orientation.Horizontal)
+        body.setChildrenCollapsible(False)
+        body.setHandleWidth(1)
+        body.addWidget(self._make_sidebar())
 
-        # Tab 0: Meine Szenen
-        self._scenes_tab = QWidget()
-        self._tabs.addTab(self._scenes_tab, "Meine Szenen")
-        self._setup_scenes_tab()
-
-        # Tab 1: Seiten-Bibliothek
+        # Mitte: Editor-Ansicht oder Bibliotheken
+        self._center = QStackedWidget()
+        self._center.addWidget(self._make_editor_view())
         self._page_lib = PageLibraryPanel()
         self._page_lib.page_applied.connect(self._on_page_applied)
-        self._tabs.addTab(self._page_lib, "Seiten-Bibliothek")
-
-        # Tab 2: Button-Bibliothek
+        self._center.addWidget(self._page_lib)
         self._btn_lib = ButtonLibraryPanel()
-        self._btn_lib.button_selected.connect(self._on_library_button_selected)
-        self._tabs.addTab(self._btn_lib, "Button-Bibliothek")
+        self._btn_lib.button_selected.connect(self._apply_template_to_selection)
+        self._center.addWidget(self._btn_lib)
+        body.addWidget(self._center)
 
-        # Tab 3: Einstellungen
-        self._settings_tab = QWidget()
-        self._tabs.addTab(self._settings_tab, "Einstellungen")
-        self._setup_settings_tab()
+        body.addWidget(self._make_catalog())
+        body.setStretchFactor(0, 0)
+        body.setStretchFactor(1, 1)
+        body.setStretchFactor(2, 0)
+        body.setSizes([232, 920, 288])
+        root.addWidget(body, 1)
 
     def _make_header(self) -> QWidget:
         header = QFrame()
         header.setObjectName("HeaderBar")
-        header.setFixedHeight(56)
+        header.setFixedHeight(52)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(20, 0, 20, 0)
+        hl.setContentsMargins(18, 0, 14, 0)
         hl.setSpacing(12)
-
-        # App-Titel
-        # Kein Emoji im QLabel: CoreText → CopyEmojiImage → ImageIO-Alignment-Fault auf macOS
-        title = QLabel(devices.active().name)
-        self._title_lbl = title
-        f = QFont(); f.setPointSize(16); f.setBold(True)
-        title.setFont(f)
+        title = QLabel("DeckPad")
         title.setObjectName("AppTitle")
+        title.setFixedHeight(28)
         hl.addWidget(title)
+        hl.addSpacing(8)
+
+        seg = QFrame()
+        seg.setObjectName("Segment")
+        seg.setFixedHeight(32)
+        sl = QHBoxLayout(seg)
+        sl.setContentsMargins(2, 2, 2, 2)
+        sl.setSpacing(2)
+        self._dev_group = QButtonGroup(self)
+        self._dev_group.setExclusive(True)
+        self._dev_buttons = {}
+        for p in devices.PROFILES.values():
+            b = QPushButton(p.name.replace("AJAZZ ", ""))
+            b.setObjectName("SegButton")
+            b.setCheckable(True)
+            b.setToolTip(f"Seiten des {p.name} bearbeiten")
+            b.clicked.connect(lambda _c=False, pid=p.id: self._on_device_clicked(pid))
+            self._dev_group.addButton(b)
+            self._dev_buttons[p.id] = b
+            sl.addWidget(b)
+        hl.addWidget(seg)
+        self._sync_device_buttons()
 
         hl.addStretch()
+        self._sync_lbl = QLabel("Nicht verbunden")
+        self._sync_lbl.setObjectName("SyncPill")
+        self._sync_lbl.setFixedHeight(28)
+        hl.addWidget(self._sync_lbl)
 
-        # Verbindungsstatus
-        self._status_dot = QLabel("●")
-        self._status_dot.setStyleSheet(f"color: {C['red']}; font-size: 14px;")
-        self._status_lbl = QLabel("Nicht verbunden")
-        self._status_lbl.setObjectName("StatusLabelOff")
-        hl.addWidget(self._status_dot)
-        hl.addWidget(self._status_lbl)
-
+        self._theme_btn = QPushButton()
+        self._theme_btn.setObjectName("ToolButton")
+        self._theme_btn.setToolTip("Hell / Dunkel umschalten")
+        self._theme_btn.clicked.connect(self._toggle_theme)
+        log_btn = QPushButton("☰")
+        log_btn.setObjectName("ToolButton")
+        log_btn.setToolTip("Ereignis-Log")
+        log_btn.clicked.connect(self._open_log)
+        prefs_btn = QPushButton("⚙")
+        prefs_btn.setObjectName("ToolButton")
+        prefs_btn.setToolTip("Einstellungen (⌘,)")
+        prefs_btn.clicked.connect(self._open_prefs)
+        for b in (self._theme_btn, log_btn, prefs_btn):
+            b.setFixedSize(32, 30)
+            hl.addWidget(b)
+        self._update_theme_button()
         return header
 
-    # ── Szenen-Tab ─────────────────────────────────────────────────────────────
-
-    def _setup_scenes_tab(self):
-        layout = QVBoxLayout(self._scenes_tab)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        # Szenen-Auswahl-Leiste
-        selector_bar = QWidget()
-        selector_bar.setObjectName("SceneBar")
-        selector_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        selector_bar.setFixedHeight(44)
-        sl = QHBoxLayout(selector_bar)
-        sl.setContentsMargins(20, 0, 20, 0)
+    def _make_sidebar(self) -> QWidget:
+        side = QFrame()
+        side.setObjectName("Sidebar")
+        side.setMinimumWidth(210)
+        side.setMaximumWidth(300)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(10, 14, 10, 12)
         sl.setSpacing(6)
 
-        scene_label = QLabel("Szene:")
-        sl.addWidget(scene_label)
+        head = QHBoxLayout()
+        lbl = QLabel("SEITEN")
+        lbl.setObjectName("SectionLabel")
+        add = QPushButton("+")
+        add.setObjectName("ToolButton")
+        add.setFixedSize(24, 24)
+        add.setToolTip("Neue Seite")
+        add.clicked.connect(self._add_scene)
+        head.addWidget(lbl)
+        head.addStretch()
+        head.addWidget(add)
+        sl.addLayout(head)
 
-        self._scene_tabs = QTabBar()
-        self._scene_tabs.setExpanding(False)
-        self._scene_tabs.setDrawBase(False)
-        self._scene_tabs.setObjectName("SceneTabs")
-        self._scene_tabs.currentChanged.connect(self._on_scene_tab_changed)
-        sl.addWidget(self._scene_tabs)
+        self._pages = _PageList()
+        self._pages.currentRowChanged.connect(self._on_page_selected)
+        self._pages.moved.connect(self._on_page_moved)
+        self._pages.customContextMenuRequested.connect(self._page_menu)
+        self._pages.itemDoubleClicked.connect(lambda _i: self._rename_scene())
+        sl.addWidget(self._pages, 1)
 
-        # Verschiebe-Buttons (direkt neben den Tabs)
-        sl.addSpacing(6)
-        self._move_left_btn = QPushButton("<<")
-        self._move_left_btn.setObjectName("GhostButton")
-        self._move_left_btn.setFixedSize(44, 28)
-        _f = self._move_left_btn.font()
-        _f.setBold(True)
-        _f.setPointSize(11)
-        self._move_left_btn.setFont(_f)
-        self._move_left_btn.setToolTip("Szene nach links verschieben")
-        self._move_left_btn.clicked.connect(self._move_scene_left)
-        sl.addWidget(self._move_left_btn)
+        sep = QFrame()
+        sep.setObjectName("Separator")
+        sep.setFixedHeight(1)
+        sl.addWidget(sep)
+        lib_lbl = QLabel("BIBLIOTHEK")
+        lib_lbl.setObjectName("SectionLabel")
+        sl.addWidget(lib_lbl)
+        self._lib_nav = QListWidget()
+        self._lib_nav.setObjectName("PageList")
+        self._lib_nav.addItems(["Seiten-Vorlagen", "Eigene Tasten"])
+        self._lib_nav.setFixedHeight(70)
+        self._lib_nav.itemClicked.connect(self._on_lib_clicked)
+        sl.addWidget(self._lib_nav)
 
-        self._move_right_btn = QPushButton(">>")
-        self._move_right_btn.setObjectName("GhostButton")
-        self._move_right_btn.setFixedSize(44, 28)
-        _f2 = self._move_right_btn.font()
-        _f2.setBold(True)
-        _f2.setPointSize(11)
-        self._move_right_btn.setFont(_f2)
-        self._move_right_btn.setToolTip("Szene nach rechts verschieben")
-        self._move_right_btn.clicked.connect(self._move_scene_right)
-        sl.addWidget(self._move_right_btn)
+        self._footer = QLabel("")
+        self._footer.setObjectName("Hint")
+        self._footer.setWordWrap(True)
+        sl.addWidget(self._footer)
+        return side
 
-        sl.addStretch()
+    def _make_editor_view(self) -> QWidget:
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(1)
 
-        # Neue leere Szene hinzufügen
-        add_btn = QPushButton("+ Szene")
-        add_btn.setObjectName("GhostButton")
-        add_btn.clicked.connect(self._add_scene)
-        sl.addWidget(add_btn)
+        canvas = QFrame()
+        canvas.setObjectName("Canvas")
+        cl = QVBoxLayout(canvas)
+        cl.setContentsMargins(22, 14, 22, 10)
+        cl.setSpacing(6)
+        top = QHBoxLayout()
+        self._page_title = QLabel("")
+        self._page_title.setObjectName("PageTitle")
+        self._layout_chip = QLabel("")
+        self._layout_chip.setObjectName("Chip")
+        self._auto_chip = QPushButton("")
+        self._auto_chip.setObjectName("ChipButton")
+        self._auto_chip.setToolTip("Seite automatisch zeigen, wenn diese App vorne ist")
+        self._auto_chip.clicked.connect(self._set_auto_app)
+        top.addWidget(self._page_title)
+        top.addSpacing(6)
+        top.addWidget(self._layout_chip)
+        top.addWidget(self._auto_chip)
+        top.addStretch()
+        cl.addLayout(top)
 
-        # Auf Gerät hochladen
-        upload_btn = QPushButton("↑ Auf Gerät laden")
-        upload_btn.setObjectName("PrimaryButton")
-        upload_btn.clicked.connect(self._upload_current_scene)
-        sl.addWidget(upload_btn)
-
-        layout.addWidget(selector_bar)
-
-        # SceneWidget-Stack
         self._scene_stack = QStackedWidget()
-        self._scene_widgets = []
-        layout.addWidget(self._scene_stack, 1)
-
-    def _load_scenes(self, select: int = -1):
-        """
-        Baut alle SceneWidgets neu auf.
-        select: Index der danach aktiv gesetzten Szene.
-                -1 → nimmt active_scene aus der Config.
-        """
-        config = cfg.get()
-        scenes = config.get("scenes", [])
-
-        # Bestehende Widgets löschen
-        while self._scene_tabs.count() > 0:
-            self._scene_tabs.removeTab(0)
-        for sw in self._scene_widgets:
-            sw.setParent(None)
-            sw.deleteLater()
-        self._scene_widgets = []
-
-        for i, scene in enumerate(scenes):
-            self._scene_tabs.addTab(scene.get("name", f"Szene {i+1}"))
-            sw = SceneWidget(scene)
-            sw.button_edit_requested.connect(
-                lambda idx, d, si=i: self._edit_button(si, idx, d)
-            )
-            sw.knob_edit_requested.connect(
-                lambda idx, d, si=i: self._edit_knob(si, idx, d)
-            )
-            sw.nav_button_edit_requested.connect(
-                lambda nid, d, si=i: self._edit_nav_button(si, nid, d)
-            )
-            sw.strip_edit_requested.connect(
-                lambda zi, d, si=i: self._edit_strip(si, zi, d)
-            )
-            sw.save_to_library_requested.connect(
-                lambda si=i: self._save_scene_to_library(si)
-            )
-            sw.delete_requested.connect(
-                lambda si=i: self._delete_scene(si)
-            )
-            sw.rename_requested.connect(
-                lambda si=i: self._rename_scene(si)
-            )
-            sw.buttons_swapped.connect(
-                lambda src, tgt, si=i: self._swap_buttons(si, src, tgt)
-            )
-            sw.knobs_swapped.connect(
-                lambda src, tgt, si=i: self._swap_knobs(si, src, tgt)
-            )
-            self._scene_stack.addWidget(sw)
-            self._scene_widgets.append(sw)
-
-        # Aktive Szene — ggf. durch expliziten select-Parameter überschreiben
-        active = select if select >= 0 else config.get("active_scene", 0)
-        active = min(active, max(len(scenes) - 1, 0))
-        self._scene_tabs.setCurrentIndex(active)
-        self._scene_stack.setCurrentIndex(active)
-
-        self._update_move_buttons()
-
-    def _update_move_buttons(self, idx: int = -1):
-        """Aktiviert/deaktiviert ←/→ je nach Tab-Position."""
-        if not hasattr(self, "_move_left_btn"):
-            return
-        if idx < 0:
-            idx = self._scene_tabs.currentIndex()
-        n = self._scene_tabs.count()
-        self._move_left_btn.setEnabled(idx > 0)
-        self._move_right_btn.setEnabled(n > 0 and idx < n - 1)
-
-    def select_scene(self, index: int):
-        """
-        Wechselt den sichtbaren Tab auf index — ohne Widgets neu aufzubauen.
-        Wird vom Gerät aus aufgerufen wenn prev/home/next gedrückt wird.
-        """
-        if 0 <= index < self._scene_stack.count():
-            self._scene_tabs.setCurrentIndex(index)
-            self._scene_stack.setCurrentIndex(index)
-
-    def _on_scene_tab_changed(self, idx):
-        if 0 <= idx < self._scene_stack.count():
-            self._scene_stack.setCurrentIndex(idx)
-        self._update_move_buttons(idx)
-
-    # ── Szene verschieben ──────────────────────────────────────────────────────
-
-    def _move_scene_left(self):
-        idx = self._scene_tabs.currentIndex()
-        if idx > 0:
-            new_idx = idx - 1
-            cfg.move_scene(idx, new_idx)
-            self._load_scenes(select=new_idx)
-
-    def _move_scene_right(self):
-        idx = self._scene_tabs.currentIndex()
-        if idx < self._scene_tabs.count() - 1:
-            new_idx = idx + 1
-            cfg.move_scene(idx, new_idx)
-            self._load_scenes(select=new_idx)
-
-    # ── Button/Knob bearbeiten ─────────────────────────────────────────────────
-
-    def _edit_button(self, scene_index: int, btn_index: int, btn_data: dict):
-        dlg = ButtonEditorDialog(btn_data, self)
-        if dlg.exec() and dlg.result_data:
-            new_data = dlg.result_data
-            # In Config speichern
-            config = cfg.get()
-            buttons = config["scenes"][scene_index]["buttons"]
-            for i, b in enumerate(buttons):
-                if b["index"] == btn_index:
-                    buttons[i] = new_data
-                    break
-            cfg.save()
-            # SceneWidget aktualisieren
-            self._scene_widgets[scene_index].refresh_scene(
-                config["scenes"][scene_index]
-            )
-            # Auf Gerät hochladen wenn aktive Szene
-            if scene_index == self._scene_tabs.currentIndex():
-                self.scene_changed.emit(scene_index)
-
-    def _edit_knob(self, scene_index: int, knob_index: int, knob_data: dict):
-        dlg = KnobEditorDialog(knob_data, self)
-        if dlg.exec() and dlg.result_data:
-            new_data = dlg.result_data
-            config = cfg.get()
-            knobs = config["scenes"][scene_index]["knobs"]
-            for i, k in enumerate(knobs):
-                if k["index"] == knob_index:
-                    knobs[i] = new_data
-                    break
-            cfg.save()
-            self._scene_widgets[scene_index].refresh_scene(
-                config["scenes"][scene_index]
-            )
-
-    def _edit_nav_button(self, scene_index: int, nav_id: str, nav_data: dict):
-        dlg = NavButtonEditorDialog(nav_data, self)
-        if dlg.exec() and dlg.result_data:
-            new_data = dlg.result_data
-            config = cfg.get()
-            nav_buttons = config["scenes"][scene_index].get("nav_buttons", [])
-            for i, nb in enumerate(nav_buttons):
-                if nb["id"] == nav_id:
-                    nav_buttons[i] = new_data
-                    break
-            cfg.save()
-            self._scene_widgets[scene_index].refresh_scene(
-                config["scenes"][scene_index]
-            )
-
-    def _edit_strip(self, scene_index: int, zone: int, zone_data: dict):
-        data = dict(zone_data)
-        data["id"] = f"strip_{zone}"
-        dlg = NavButtonEditorDialog(data, self)
-        if dlg.exec() and dlg.result_data:
-            new_data = dict(dlg.result_data, id=f"strip_{zone}", index=zone)
-            config = cfg.get()
-            zones = config["scenes"][scene_index].setdefault("strip", [])
-            for i, z in enumerate(zones):
-                if z["index"] == zone:
-                    zones[i] = new_data
-                    break
-            cfg.save()
-            self._scene_widgets[scene_index].refresh_scene(config["scenes"][scene_index])
-            if scene_index == self._scene_tabs.currentIndex():
-                self.scene_changed.emit(scene_index)   # Leisten-Anzeige neu hochladen
-
-    # ── Drag & Drop: Tauschen ──────────────────────────────────────────────────
-
-    def _swap_buttons(self, scene_index: int, idx_a: int, idx_b: int):
-        """
-        Tauscht Label, Icon und Aktion zweier LCD-Buttons (Index bleibt erhalten).
-        Wird nach Drag & Drop in SceneWidget aufgerufen.
-        """
-        import copy
-        config  = cfg.get()
-        buttons = config["scenes"][scene_index]["buttons"]
-        ba = next((b for b in buttons if b["index"] == idx_a), None)
-        bb = next((b for b in buttons if b["index"] == idx_b), None)
-        if ba is None or bb is None:
-            return
-
-        # Inhalte tauschen — Index bleibt
-        for key in ("label", "icon", "action"):
-            va = copy.deepcopy(ba.get(key))
-            vb = copy.deepcopy(bb.get(key))
-            ba[key] = vb
-            bb[key] = va
-
-        cfg.save()
-        self._scene_widgets[scene_index].refresh_scene(config["scenes"][scene_index])
-        if scene_index == self._scene_tabs.currentIndex():
-            self.scene_changed.emit(scene_index)
-
-    def _swap_knobs(self, scene_index: int, idx_a: int, idx_b: int):
-        """
-        Tauscht Label und Aktion zweier Knobs (Index bleibt erhalten).
-        Wird nach Drag & Drop in SceneWidget aufgerufen.
-        """
-        import copy
-        config = cfg.get()
-        knobs  = config["scenes"][scene_index]["knobs"]
-        ka = next((k for k in knobs if k["index"] == idx_a), None)
-        kb = next((k for k in knobs if k["index"] == idx_b), None)
-        if ka is None or kb is None:
-            return
-
-        for key in ("label", "action"):
-            va = copy.deepcopy(ka.get(key))
-            vb = copy.deepcopy(kb.get(key))
-            ka[key] = vb
-            kb[key] = va
-
-        cfg.save()
-        self._scene_widgets[scene_index].refresh_scene(config["scenes"][scene_index])
-
-    # ── Bibliothek-Callbacks ───────────────────────────────────────────────────
-
-    def _on_page_applied(self, page_id: str, scene_index: int):
-        """Seite wurde auf Szene angewandt → Widgets neu laden."""
-        self._load_scenes()
-        if self._hid_thread:
-            self._hid_thread.upload_scene_now(scene_index)
-
-    def _on_library_button_selected(self, btn_data: dict):
-        """Button aus Bibliothek → öffnet Editor, vorausgefüllt mit btn_data."""
-        # Aktuell angezeigte Szene
-        si = self._scene_tabs.currentIndex()
-        config = cfg.get()
-        scenes = config.get("scenes", [])
-        if si >= len(scenes):
-            return
-
-        # Ersten freien (leeren) Slot in der Szene finden
-        buttons = scenes[si].get("buttons", [])
-        free_slot = None
-        for b in buttons:
-            if not b.get("label") and not b.get("action"):
-                free_slot = b
-                break
-
-        if free_slot is None:
-            # Kein freier Slot → Benutzer auswählen lassen (einfach Editor für Slot 1)
-            free_slot = buttons[0] if buttons else {"index": 1, "label": "", "icon": None, "action": None}
-
-        # btn_data aus Bibliothek in Slot kopieren (Index beibehalten)
-        import copy
-        merged = copy.deepcopy(btn_data)
-        merged["index"] = free_slot["index"]
-
-        dlg = ButtonEditorDialog(merged, self)
-        if dlg.exec() and dlg.result_data:
-            new_data = dlg.result_data
-            for i, b in enumerate(buttons):
-                if b["index"] == new_data["index"]:
-                    buttons[i] = new_data
-                    break
-            cfg.save()
-            self._scene_widgets[si].refresh_scene(config["scenes"][si])
-            self.scene_changed.emit(si)
-
-    # ── Szene umbenennen ───────────────────────────────────────────────────────
-
-    def _rename_scene(self, scene_index: int = -1):
-        si = scene_index if scene_index >= 0 else self._scene_tabs.currentIndex()
-        config = cfg.get()
-        scenes = config.get("scenes", [])
-        if si >= len(scenes):
-            return
-        current_name = scenes[si].get("name", f"Szene {si+1}")
-        new_name, ok = QInputDialog.getText(
-            self, "Seite umbenennen", "Neuer Name:", text=current_name
-        )
-        if ok and new_name.strip():
-            scenes[si]["name"] = new_name.strip()
-            cfg.save()
-            self._scene_tabs.setTabText(si, new_name.strip())
-            if self._scene_widgets[si]._name_label:
-                self._scene_widgets[si]._name_label.setText(new_name.strip())
-
-    # ── In Bibliothek speichern ────────────────────────────────────────────────
-
-    def _save_scene_to_library(self, scene_index: int):
-        import copy
-        config = cfg.get()
-        scenes = config.get("scenes", [])
-        if scene_index >= len(scenes):
-            return
-
-        scene       = scenes[scene_index]
-        default_name = scene.get("name", f"Szene {scene_index + 1}")
-
-        name, ok = QInputDialog.getText(
-            self, "In Bibliothek speichern",
-            "Name der Vorlage:", text=default_name
-        )
-        if not ok or not name.strip():
-            return
-
-        # Kopie der Szene als Library-Seite vorbereiten
-        page = copy.deepcopy(scene)
-        page["name"] = name.strip()
-        page.pop("id",          None)   # wird in save_page neu vergeben
-        page.pop("source_page", None)   # Bibliotheks-Referenz nicht übernehmen
-
-        cfg.save_page(page)
-
-        # Seiten-Bibliothek sofort aktualisieren
-        self._page_lib.reload()
-
-    # ── Szene hinzufügen ───────────────────────────────────────────────────────
-
-    def _add_scene(self):
-        """Neue leere Szene anlegen und direkt auswählen."""
-        config = cfg.get()
-        n = len(config.get("scenes", [])) + 1
-        new_index = cfg.add_scene(f"Szene {n}")
-        self._load_scenes()
-        self._scene_tabs.setCurrentIndex(new_index)
-        self._scene_stack.setCurrentIndex(new_index)
-
-    # ── Szene löschen ──────────────────────────────────────────────────────────
-
-    def _delete_scene(self, scene_index: int):
-        """Löscht die Szene nach Bestätigung durch den Benutzer."""
-        config = cfg.get()
-        scenes = config.get("scenes", [])
-
-        # Letzte Szene kann nicht gelöscht werden
-        if len(scenes) <= 1:
-            QMessageBox.information(
-                self,
-                "Hinweis",
-                "Die letzte verbleibende Seite kann nicht gelöscht werden.",
-            )
-            return
-
-        scene_name = scenes[scene_index].get("name", f"Szene {scene_index + 1}")
-        reply = QMessageBox.warning(
-            self,
-            "Seite löschen",
-            f"Seite \"{scene_name}\" wirklich löschen?\n\n"
-            f"Alle Buttons und Knob-Einstellungen dieser Seite gehen unwiderruflich verloren.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if reply == QMessageBox.StandardButton.Yes:
-            cfg.delete_scene(scene_index)
-            self._load_scenes()
-
-    # ── Auf Gerät hochladen ────────────────────────────────────────────────────
-
-    def _upload_current_scene(self):
-        si = self._scene_tabs.currentIndex()
-        self.scene_changed.emit(si)
-
-    # ── Einstellungen-Tab ──────────────────────────────────────────────────────
-
-    def _setup_settings_tab(self):
-        # Äußeres Layout: nur die ScrollArea
-        outer = QVBoxLayout(self._settings_tab)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
+        self._scene_stack.setObjectName("SceneStack")
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        outer.addWidget(scroll)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setObjectName("CanvasScroll")
+        scroll.setWidget(self._scene_stack)
+        cl.addWidget(scroll, 1)
+        hint = QLabel("Klicken: bearbeiten  ·  Ziehen: Tasten tauschen  ·  "
+                      "Aktion aus dem Katalog auf eine Taste ziehen")
+        hint.setObjectName("Hint")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cl.addWidget(hint)
+        split.addWidget(canvas)
 
-        content = QWidget()
-        scroll.setWidget(content)
+        self._inspector = _Inspector()
+        self._inspector.applied.connect(self._on_applied)
+        insp_scroll = QScrollArea()
+        insp_scroll.setObjectName("InspectorScroll")
+        insp_scroll.setWidgetResizable(True)
+        insp_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        insp_scroll.setWidget(self._inspector)
+        insp_scroll.setMinimumHeight(220)
+        split.addWidget(insp_scroll)
+        split.setSizes([540, 330])
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        return split
 
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(20)
+    def _make_catalog(self) -> QWidget:
+        box = QFrame()
+        box.setObjectName("CatalogPanel")
+        box.setMinimumWidth(250)
+        box.setMaximumWidth(340)
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(12, 14, 12, 12)
+        bl.setSpacing(8)
+        lbl = QLabel("AKTIONEN")
+        lbl.setObjectName("SectionLabel")
+        bl.addWidget(lbl)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Aktion suchen")
+        self._search.setClearButtonEnabled(True)
+        bl.addWidget(self._search)
+        self._catalog = _Catalog()
+        self._catalog.activated_template.connect(self._apply_template_to_selection)
+        self._search.textChanged.connect(self._catalog.filter)
+        bl.addWidget(self._catalog, 1)
+        return box
 
-        def _form(grp: QGroupBox) -> QFormLayout:
-            """Erzeugt ein gut ausgerichtetes QFormLayout für eine GroupBox."""
-            fl = QFormLayout(grp)
-            fl.setContentsMargins(16, 16, 16, 16)
-            fl.setSpacing(12)
-            fl.setHorizontalSpacing(20)
-            fl.setFieldGrowthPolicy(
-                QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
-            )
-            return fl
+    # ── Seiten laden / wählen ──────────────────────────────────────────────────
 
-        # ── Darstellung ───────────────────────────────────────────────────────
-        from app.styles import THEME_CHOICES
-        look_grp = QGroupBox("Darstellung")
-        look_l = _form(look_grp)
-        self._theme_combo = QComboBox()
-        for key, name in THEME_CHOICES:
-            self._theme_combo.addItem(name, key)
-        self._theme_combo.setCurrentIndex(
-            max(0, self._theme_combo.findData(cfg.get().get("theme", "system"))))
-        self._theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        look_l.addRow("Erscheinungsbild:", self._theme_combo)
-        layout.addWidget(look_grp)
-
-        # ── Gerät ─────────────────────────────────────────────────────────────
-        device_grp = QGroupBox("Gerät")
-        device_l = _form(device_grp)
-        self._dev_mode_combo = QComboBox()
-        self._dev_mode_combo.addItem("Automatisch erkennen", devices.MODE_AUTO)
-        for _p in devices.PROFILES.values():
-            self._dev_mode_combo.addItem(_p.name, _p.id)
-        _mode = cfg.get().get("device_mode", devices.MODE_AUTO)
-        self._dev_mode_combo.setCurrentIndex(max(0, self._dev_mode_combo.findData(_mode)))
-        self._dev_mode_combo.currentIndexChanged.connect(self._on_device_mode_changed)
-        self._dev_name_lbl = QLabel(devices.active().name)
-        self._dev_conn_lbl = QLabel("—")
-        device_l.addRow("Modellwahl:", self._dev_mode_combo)
-        device_l.addRow("Aktives Modell:", self._dev_name_lbl)
-        device_l.addRow("Status:", self._dev_conn_lbl)
-        layout.addWidget(device_grp)
-
-        # ── Display ────────────────────────────────────────────────────────────
-        display_grp = QGroupBox("Display")
-        display_l = _form(display_grp)
+    def _load_scenes(self, select: int = -1):
         config = cfg.get()
-        brightness = config.get("brightness", 80)
-        bright_row = QHBoxLayout()
-        bright_row.setSpacing(10)
-        self._bright_slider = QSlider(Qt.Orientation.Horizontal)
-        self._bright_slider.setRange(0, 100)
-        self._bright_slider.setValue(brightness)
-        self._bright_slider.valueChanged.connect(self._on_brightness_changed)
-        self._bright_value = QLabel(f"{brightness}%")
-        self._bright_value.setFixedWidth(44)
-        bright_row.addWidget(self._bright_slider, 1)
-        bright_row.addWidget(self._bright_value)
-        display_l.addRow("Helligkeit:", bright_row)
-        layout.addWidget(display_grp)
+        scenes = config.get("scenes", [])
+        prof = devices.active()
+        self._inspector.clear()
+        while self._scene_stack.count():
+            w = self._scene_stack.widget(0)
+            self._scene_stack.removeWidget(w)
+            w.deleteLater()
+        self._scene_widgets = []
+        for i, scene in enumerate(scenes):
+            sw = SceneWidget(scene, show_scene_actions=False, show_name=False,
+                             centered=True, scene_index=i)
+            sw.button_edit_requested.connect(lambda idx, d, si=i: self._select("button", idx, d, si))
+            sw.knob_edit_requested.connect(lambda idx, d, si=i: self._select("knob", idx, d, si))
+            sw.nav_button_edit_requested.connect(lambda nid, d, si=i: self._select("nav", nid, d, si))
+            sw.strip_edit_requested.connect(lambda zi, d, si=i: self._select("strip", zi, d, si))
+            sw.buttons_swapped.connect(lambda a, b, si=i: self._swap(si, "buttons", a, b))
+            sw.knobs_swapped.connect(lambda a, b, si=i: self._swap(si, "knobs", a, b))
+            sw.template_dropped.connect(lambda idx, tpl, si=i: self._apply_template(si, idx, tpl))
+            self._scene_stack.addWidget(sw)
+            self._scene_widgets.append(sw)
+        self._refresh_page_list()
+        active = select if select >= 0 else config.get("active_scene", 0)
+        active = min(active, max(len(scenes) - 1, 0))
+        self._pages.blockSignals(True)
+        self._pages.setCurrentRow(active)
+        self._pages.blockSignals(False)
+        self._show_scene(active)
+        self._layout_chip.setText(self._layout_text(prof))
+        self._update_footer()
 
-        # ── Autostart ──────────────────────────────────────────────────────────
-        autostart_grp = QGroupBox("Autostart")
-        autostart_l = QVBoxLayout(autostart_grp)
-        autostart_l.setContentsMargins(16, 16, 16, 16)
-        autostart_l.setSpacing(8)
-        self._autostart_cb = QCheckBox("DeckPad beim Login automatisch starten")
-        try:
-            import autostart as _as
-            self._autostart_cb.setChecked(_as.is_enabled())
-            self._autostart_cb.setEnabled(True)
-        except Exception:
-            self._autostart_cb.setEnabled(False)
-        self._autostart_cb.toggled.connect(self._on_autostart_toggled)
-        autostart_hint = QLabel(
-            "macOS: launchd-Plist in ~/Library/LaunchAgents/\n"
-            "Windows: Registrierungseintrag HKCU\\...\\Run"
-        )
-        autostart_hint.setObjectName("Hint")
-        autostart_l.addWidget(self._autostart_cb)
-        autostart_l.addWidget(autostart_hint)
-        layout.addWidget(autostart_grp)
+    @staticmethod
+    def _layout_text(prof) -> str:
+        parts = [f"{prof.key_count} Tasten"]
+        if prof.strip_zones:
+            parts.append("Touch-Leiste")
+        parts.append(f"{prof.knobs} Regler")
+        if prof.has_nav:
+            parts.append("3 Navigationstasten")
+        return "  ·  ".join(parts)
 
-        # ── Dante DDM ──────────────────────────────────────────────────────────
-        dante_grp = QGroupBox("Dante DDM")
-        dante_l = _form(dante_grp)
-        dante_config = cfg.get().get("dante", {})
+    def _refresh_page_list(self):
+        prof = devices.active()
+        cur = self._pages.currentRow()
+        self._pages.blockSignals(True)
+        self._pages.clear()
+        for i, sc in enumerate(cfg.get().get("scenes", [])):
+            name = sc.get("name", f"Seite {i + 1}")
+            auto = (sc.get("auto_app") or "").strip()
+            it = QListWidgetItem(_page_thumb(sc, prof), f"{name}\nbei {auto}" if auto else name)
+            it.setSizeHint(QSize(0, 44 if auto else 36))
+            self._pages.addItem(it)
+        if 0 <= cur < self._pages.count():
+            self._pages.setCurrentRow(cur)
+        self._pages.blockSignals(False)
 
-        self._dante_host_edit = QLineEdit()
-        self._dante_host_edit.setPlaceholderText("http://localhost:8080")
-        self._dante_host_edit.setText(dante_config.get("host", ""))
-        self._dante_host_edit.textChanged.connect(self._on_dante_host_changed)
-        dante_l.addRow("DDM Host:", self._dante_host_edit)
+    def _current(self) -> int:
+        return self._scene_stack.currentIndex()
 
-        key_row = QHBoxLayout()
-        key_row.setSpacing(6)
-        self._dante_key_edit = QLineEdit()
-        self._dante_key_edit.setPlaceholderText("API-Key")
-        self._dante_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self._dante_key_edit.setText(dante_config.get("api_key", ""))
-        self._dante_key_edit.textChanged.connect(self._on_dante_key_changed)
-        self._dante_key_toggle = QPushButton("Zeigen")
-        self._dante_key_toggle.setObjectName("GhostButton")
-        self._dante_key_toggle.setFixedWidth(80)
-        self._dante_key_toggle.setCheckable(True)
-        self._dante_key_toggle.clicked.connect(self._toggle_api_key_visibility)
-        key_row.addWidget(self._dante_key_edit, 1)
-        key_row.addWidget(self._dante_key_toggle)
-        dante_l.addRow("API-Key:", key_row)
+    def _show_scene(self, idx: int):
+        if not (0 <= idx < self._scene_stack.count()):
+            return
+        self._scene_stack.setCurrentIndex(idx)
+        sc = cfg.get()["scenes"][idx]
+        self._page_title.setText(sc.get("name", ""))
+        auto = (sc.get("auto_app") or "").strip()
+        self._auto_chip.setText(f"Automatisch bei {auto}" if auto else "Automatisch bei App …")
+        self._auto_chip.setProperty("active", bool(auto))
+        self._auto_chip.style().unpolish(self._auto_chip)
+        self._auto_chip.style().polish(self._auto_chip)
+        self._center.setCurrentIndex(0)
+        self._lib_nav.clearSelection()
+        self._deselect()
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(12)
-        dante_test_btn = QPushButton("Verbindung testen")
-        dante_test_btn.setObjectName("GhostButton")
-        dante_test_btn.clicked.connect(self._test_dante_connection)
-        self._dante_status_lbl = QLabel("")
-        self._dante_status_lbl.setStyleSheet("font-size: 12px;")
-        btn_row.addWidget(dante_test_btn)
-        btn_row.addWidget(self._dante_status_lbl, 1)
-        dante_l.addRow("", btn_row)
+    def _on_page_selected(self, idx: int):
+        if idx < 0:
+            return
+        self._show_scene(idx)
+        self.scene_changed.emit(idx)    # Gerät zeigt dieselbe Seite wie das Fenster
 
-        dante_hint = QLabel(
-            "API-Key wird im Klartext in config.json gespeichert."
-        )
-        dante_hint.setObjectName("Hint")
-        dante_hint.setWordWrap(True)
-        dante_l.addRow("", dante_hint)
-        layout.addWidget(dante_grp)
+    def _on_page_moved(self, a: int, b: int):
+        cfg.move_scene(a, b)
+        self._load_scenes(select=b)
+        self.scene_changed.emit(b)
 
-        # ── Info ───────────────────────────────────────────────────────────────
-        info_grp = QGroupBox("Info")
-        info_l = _form(info_grp)
-        info_l.addRow("App:", QLabel("DeckPad"))
-        info_l.addRow("Version:", QLabel("1.0"))
-        cfg_path_lbl = QLabel(
-            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                         "data", "config.json")
-        )
-        cfg_path_lbl.setWordWrap(True)
-        cfg_path_lbl.setObjectName("Hint")
-        info_l.addRow("Config-Pfad:", cfg_path_lbl)
-        layout.addWidget(info_grp)
+    def _on_lib_clicked(self, item):
+        row = self._lib_nav.row(item)
+        self._deselect()
+        if row == 0:
+            self._page_lib.reload()
+            self._center.setCurrentIndex(1)
+        else:
+            self._btn_lib.reload()
+            self._center.setCurrentIndex(2)
 
-        layout.addStretch()
+    def _page_menu(self, pos):
+        idx = self._pages.indexAt(pos).row()
+        if idx < 0:
+            return
+        self._pages.setCurrentRow(idx)
+        m = QMenu(self)
+        m.addAction("Umbenennen …", self._rename_scene)
+        m.addAction("Automatisch bei App …", self._set_auto_app)
+        m.addAction("Duplizieren", lambda: self._duplicate_scene(idx))
+        m.addAction("In Bibliothek speichern …", lambda: self._save_scene_to_library(idx))
+        m.addSeparator()
+        m.addAction("Seite löschen …", lambda: self._delete_scene(idx))
+        m.exec(self._pages.mapToGlobal(pos))
 
-    def _on_autostart_toggled(self, checked: bool):
-        try:
-            import autostart as _as
-            ok = _as.enable() if checked else _as.disable()
-            if not ok:
-                # Änderung rückgängig: Checkbox zurücksetzen
-                self._autostart_cb.blockSignals(True)
-                self._autostart_cb.setChecked(not checked)
-                self._autostart_cb.blockSignals(False)
-                QMessageBox.warning(
-                    self, "Autostart",
-                    "Autostart konnte nicht geändert werden.\n"
-                    "Bitte Berechtigungen prüfen."
-                )
-        except Exception as e:
-            print(f"[autostart] Fehler: {e}")
+    # ── Auswahl + Inspektor ────────────────────────────────────────────────────
 
-    def _on_device_mode_changed(self, _idx: int):
-        self.device_mode_changed.emit(self._dev_mode_combo.currentData())
+    _KIND_NAMES = {"button": "Taste", "knob": "Regler", "strip": "Leistenzone", "nav": "Navigationstaste"}
 
-    def on_device_changed(self, profile_id: str):
-        """Anderes Modell aktiv: Layout, Titel und Helligkeit neu laden."""
-        name = devices.get(profile_id).name
-        self.setWindowTitle(f"{name} Konfiguration")
-        self._title_lbl.setText(name)
-        self._dev_name_lbl.setText(name)
-        self._bright_slider.blockSignals(True)
-        self._bright_slider.setValue(cfg.get().get("brightness", 80))
-        self._bright_slider.blockSignals(False)
-        self._bright_value.setText(f"{self._bright_slider.value()}%")
-        self._load_scenes()
+    def _select(self, kind: str, index, data: dict, scene_index: int):
+        self._selected = (kind, index)
+        if 0 <= scene_index < len(self._scene_widgets):
+            self._scene_widgets[scene_index].set_selected(kind, index)
+        nav_names = {"prev": "Zurück", "home": "Home", "next": "Weiter"}
+        label = data.get("label") or ""
+        idx_txt = nav_names.get(index, index) if kind == "nav" else index
+        title = f"{self._KIND_NAMES[kind]} {idx_txt}" + (f" · {label}" if label and label != "—" else "")
+        if kind == "strip":
+            data = dict(data, id=f"strip_{index}")
+        self._inspector.edit(kind, index, data, title)
 
-    def _on_theme_changed(self, _idx: int):
-        from PySide6.QtWidgets import QApplication
-        from app.styles import apply_theme
-        mode = self._theme_combo.currentData()
+    def _deselect(self):
+        self._selected = None
+        for sw in self._scene_widgets:
+            sw.set_selected(None, None)
+        self._inspector.clear()
+
+    def _on_applied(self, kind: str, index, data: dict):
+        si = self._current()
+        scene = cfg.get()["scenes"][si]
+        if kind == "button":
+            self._replace(scene["buttons"], "index", index, data)
+        elif kind == "knob":
+            self._replace(scene["knobs"], "index", index, data)
+        elif kind == "nav":
+            self._replace(scene.setdefault("nav_buttons", []), "id", index, data)
+        elif kind == "strip":
+            data = dict(data, id=f"strip_{index}", index=index)
+            self._replace(scene.setdefault("strip", []), "index", index, data)
+        cfg.save()
+        self._after_change(si)
+        self._select(kind, index, data, si)
+
+    @staticmethod
+    def _replace(items: list, key: str, value, data: dict):
+        for i, it in enumerate(items):
+            if it.get(key) == value:
+                items[i] = data
+                return
+        items.append(data)
+
+    def _after_change(self, si: int):
+        self._scene_widgets[si].refresh_scene(cfg.get()["scenes"][si])
+        self._refresh_page_list()
+        self.scene_changed.emit(si)      # sofort aufs Gerät
+
+    # ── Katalog / Vorlagen ─────────────────────────────────────────────────────
+
+    def _apply_template_to_selection(self, tpl: dict):
+        if self._center.currentIndex() != 0:
+            self._center.setCurrentIndex(0)
+            self._lib_nav.clearSelection()
+        si = self._current()
+        if self._selected and self._selected[0] == "button":
+            idx = self._selected[1]
+        else:
+            free = next((b for b in cfg.get()["scenes"][si]["buttons"]
+                         if not b.get("label") and not b.get("action")), None)
+            if free is None:
+                QMessageBox.information(self, "Keine freie Taste",
+                                        "Bitte zuerst die Taste anklicken, die belegt werden soll.")
+                return
+            idx = free["index"]
+        self._apply_template(si, idx, tpl)
+
+    def _apply_template(self, si: int, idx: int, tpl: dict):
+        scene = cfg.get()["scenes"][si]
+        btn = next((b for b in scene["buttons"] if b["index"] == idx), None)
+        if btn is None:
+            return
+        if "action" in tpl:
+            btn["action"] = copy.deepcopy(tpl["action"])
+        if tpl.get("icon"):
+            icon = copy.deepcopy(tpl["icon"])
+            if icon.get("type") == "monitor" and not icon.get("source"):
+                import monitoring
+                srcs = monitoring.get().sources()
+                icon["source"] = srcs[0]["id"] if srcs else ""
+            btn["icon"] = icon
+        elif (btn.get("icon") or {}).get("type") in ("monitor", "dante_status"):
+            btn["icon"] = {"type": "text"}
+        if tpl.get("label") and not btn.get("label"):
+            btn["label"] = tpl["label"]
+        cfg.save()
+        self._after_change(si)
+        self._select("button", idx, btn, si)
+
+    def _swap(self, si: int, kind: str, a: int, b: int):
+        items = cfg.get()["scenes"][si][kind]
+        ia = next((x for x in items if x["index"] == a), None)
+        ib = next((x for x in items if x["index"] == b), None)
+        if ia is None or ib is None:
+            return
+        keys = ("label", "icon", "action", "long_action") if kind == "buttons" \
+            else ("label", "action", "press_action")
+        for k in keys:
+            va, vb = copy.deepcopy(ia.get(k)), copy.deepcopy(ib.get(k))
+            if vb is None:
+                ia.pop(k, None)
+            else:
+                ia[k] = vb
+            if va is None:
+                ib.pop(k, None)
+            else:
+                ib[k] = va
+        cfg.save()
+        self._after_change(si)
+        self._deselect()
+
+    # ── Seiten verwalten ───────────────────────────────────────────────────────
+
+    def _add_scene(self):
+        n = len(cfg.get().get("scenes", [])) + 1
+        idx = cfg.add_scene(f"Seite {n}")
+        self._load_scenes(select=idx)
+        self.scene_changed.emit(idx)
+        self._rename_scene()
+
+    def _duplicate_scene(self, idx: int):
+        scenes = cfg.get()["scenes"]
+        new = copy.deepcopy(scenes[idx])
+        new["name"] = f"{new.get('name', 'Seite')} Kopie"
+        new.pop("auto_app", None)
+        scenes.insert(idx + 1, new)
+        cfg.save()
+        self._load_scenes(select=idx + 1)
+
+    def _rename_scene(self):
+        si = self._current()
+        scenes = cfg.get().get("scenes", [])
+        if not (0 <= si < len(scenes)):
+            return
+        name, ok = QInputDialog.getText(self, "Seite umbenennen", "Name:",
+                                        text=scenes[si].get("name", ""))
+        if ok and name.strip():
+            scenes[si]["name"] = name.strip()
+            cfg.save()
+            self._refresh_page_list()
+            self._show_scene(si)
+
+    def _running_apps(self) -> list:
+        names = set()
+        if sys.platform == "darwin":
+            try:
+                from AppKit import NSWorkspace
+                for app in NSWorkspace.sharedWorkspace().runningApplications():
+                    if app.activationPolicy() == 0 and app.localizedName():
+                        names.add(str(app.localizedName()))
+            except Exception:
+                pass
+        names.discard("DeckPad")
+        return sorted(names, key=str.lower)
+
+    def _set_auto_app(self):
+        si = self._current()
+        scenes = cfg.get().get("scenes", [])
+        if not (0 <= si < len(scenes)):
+            return
+        current = scenes[si].get("auto_app", "")
+        apps = ["(keine)"] + self._running_apps()
+        if current and current not in apps:
+            apps.insert(1, current)
+        name, ok = QInputDialog.getItem(
+            self, "Automatisch bei App",
+            "Diese Seite erscheint, sobald die App im Vordergrund ist,\n"
+            "und verschwindet wieder, wenn du die App verlässt:",
+            apps, apps.index(current) if current in apps else 0, True)
+        if not ok:
+            return
+        name = name.strip()
+        if not name or name == "(keine)":
+            scenes[si].pop("auto_app", None)
+        else:
+            scenes[si]["auto_app"] = name
+        cfg.save()
+        self._refresh_page_list()
+        self._show_scene(si)
+
+    def _save_scene_to_library(self, idx: int):
+        scene = cfg.get()["scenes"][idx]
+        name, ok = QInputDialog.getText(self, "In Bibliothek speichern", "Name der Vorlage:",
+                                        text=scene.get("name", ""))
+        if not ok or not name.strip():
+            return
+        page = copy.deepcopy(scene)
+        page["name"] = name.strip()
+        for k in ("id", "source_page", "auto_app"):
+            page.pop(k, None)
+        cfg.save_page(page)
+        self._page_lib.reload()
+
+    def _delete_scene(self, idx: int):
+        scenes = cfg.get().get("scenes", [])
+        if len(scenes) <= 1:
+            QMessageBox.information(self, "Hinweis", "Die letzte Seite kann nicht gelöscht werden.")
+            return
+        name = scenes[idx].get("name", f"Seite {idx + 1}")
+        if QMessageBox.warning(
+                self, "Seite löschen",
+                f"Seite „{name}“ mit allen Tasten und Reglern löschen?\n"
+                "Das lässt sich nicht rückgängig machen.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
+            cfg.delete_scene(idx)
+            new = min(idx, len(cfg.get()["scenes"]) - 1)
+            self._load_scenes(select=new)
+            self.scene_changed.emit(new)
+
+    def _on_page_applied(self, page_id: str, scene_index: int):
+        self._load_scenes(select=scene_index)
+        self.scene_changed.emit(scene_index)
+
+    # ── Kopfleiste ─────────────────────────────────────────────────────────────
+
+    def _sync_device_buttons(self):
+        active = devices.active().id
+        for pid, b in self._dev_buttons.items():
+            b.setChecked(pid == active)
+
+    def _on_device_clicked(self, pid: str):
+        if pid == devices.active().id:
+            return
+        self.device_mode_changed.emit(pid)
+        self._sync_device_buttons()
+
+    def _update_footer(self):
+        if not hasattr(self, "_footer"):
+            return
+        prof = devices.active()
+        mode = cfg.get().get("device_mode", devices.MODE_AUTO)
+        state = "verbunden" if self._connected else "nicht verbunden"
+        txt = f"{prof.name}: {state}\nHelligkeit {cfg.get().get('brightness', 80)} %"
+        if mode != devices.MODE_AUTO:
+            txt += "  ·  Modell fest gewählt"
+        self._footer.setText(txt)
+
+    def _toggle_theme(self):
+        from app.styles import apply_theme, current
+        mode = "dark" if current() == "light" else "light"
         cfg.set_theme(mode)
         apply_theme(QApplication.instance(), mode)
+        if self._prefs:
+            self._prefs.sync_theme()
 
-    def _on_brightness_changed(self, value: int):
-        self._bright_value.setText(f"{value}%")
-        cfg.set_brightness(value)
-        self.brightness_changed.emit(value)
-        if self._hid_thread:
-            self._hid_thread.set_brightness_now(value)
+    def _update_theme_button(self):
+        from app.styles import current
+        self._theme_btn.setText("☾" if current() == "light" else "☀")
 
-    def _on_dante_host_changed(self, text: str):
-        cfg.get().setdefault("dante", {})["host"] = text.strip()
-        cfg.save()
-        self._dante_status_lbl.setText("")
+    def _on_theme_changed(self, _t):
+        self._update_theme_button()
+        self.set_connected(self._connected)
+        self._catalog.reload()
+        self._catalog.filter(self._search.text())
 
-    def _on_dante_key_changed(self, text: str):
-        cfg.get().setdefault("dante", {})["api_key"] = text.strip()
-        cfg.save()
-        self._dante_status_lbl.setText("")
+    def _open_log(self):
+        from app.log_window import show_log_window
+        show_log_window()
 
-    def _toggle_api_key_visibility(self, checked: bool):
-        if checked:
-            self._dante_key_edit.setEchoMode(QLineEdit.EchoMode.Normal)
-            self._dante_key_toggle.setText("Verbergen")
-        else:
-            self._dante_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-            self._dante_key_toggle.setText("Zeigen")
+    def _open_prefs(self):
+        if self._prefs is None:
+            from app.preferences import PreferencesWindow
+            self._prefs = PreferencesWindow(self)
+            self._prefs.brightness_changed.connect(self._on_brightness)
+            self._prefs.device_mode_changed.connect(self.device_mode_changed)
+            self._prefs.set_hid_thread(self._hid_thread)
+            self._prefs.update_device_status(self._connected)
+        self._prefs.show()
+        self._prefs.raise_()
+        self._prefs.activateWindow()
 
-    def _test_dante_connection(self):
-        import threading
-        import urllib.request
-        import urllib.error
-        import json as _json
+    def _on_brightness(self, v: int):
+        self.brightness_changed.emit(v)
+        self._update_footer()
 
-        dante_cfg = cfg.get().get("dante", {})
-        host    = dante_cfg.get("host", "").strip().rstrip("/")
-        api_key = dante_cfg.get("api_key", "").strip()
-
-        if not host:
-            self._dante_status_lbl.setText("Kein Host eingetragen.")
-            self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
-            return
-
-        self._dante_status_lbl.setText("Verbinde…")
-        self._dante_status_lbl.setStyleSheet(f"color: {C['overlay1']}; font-size: 12px;")
-
-        def test_in_thread():
-            try:
-                req = urllib.request.Request(
-                    f"{host}/graphql",
-                    data=b'{"query":"{ domains { name } }"}',
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": api_key,
-                        "User-Agent": "PostmanRuntime/7.45.0",
-                    },
-                    method="POST"
-                )
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    data = _json.loads(resp.read().decode("utf-8"))
-                domains = [d["name"] for d in data.get("data", {}).get("domains", [])]
-                # Update UI vom Main-Thread
-                self._dante_status_lbl.setText(
-                    f"• Verbunden  — Domains: {', '.join(domains)}"
-                )
-                self._dante_status_lbl.setStyleSheet(f"color: {C['green']}; font-size: 12px;")
-            except urllib.error.URLError as e:
-                self._dante_status_lbl.setText(f"Nicht erreichbar: {e.reason}")
-                self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
-            except Exception as e:
-                self._dante_status_lbl.setText(f"Fehler: {str(e)[:50]}")
-                self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
-
-        thread = threading.Thread(target=test_in_thread, daemon=True)
-        thread.start()
-
-    def update_device_status(self, connected: bool, message: str = ""):
-        self.set_connected(connected)
-        if hasattr(self, "_dev_conn_lbl"):
-            self._dev_conn_lbl.setText(
-                "Verbunden ✓" if connected else f"Getrennt  {message}"
-            )
+    def _refresh_live(self):
+        if self.isVisible() and self._center.currentIndex() == 0:
+            sw = self._scene_stack.currentWidget()
+            if sw:
+                sw.refresh_dynamic()

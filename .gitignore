@@ -59,3 +59,8 @@ Profile Ajazz Software/
 # Credentials / secrets
 *.env
 secrets.py
+
+# Private Erweiterungen (nicht öffentlich): Plugins liegen nur lokal und im verschlüsselten
+# Daten-Backup, nie auf GitHub. Laufzeit-Ort: ~/Library/Application Support/DeckPad/plugins/
+plugins/
+private/

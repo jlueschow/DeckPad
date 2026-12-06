@@ -29,6 +29,7 @@ from icons import load_app_icon, make_icon, make_strip_image
 from config.config_manager import cfg
 from log_sink import log
 import actions
+import runtime
 
 
 class HIDThread(QObject):
@@ -45,6 +46,7 @@ class HIDThread(QObject):
     status_message       = Signal(str)
     open_config_requested = Signal()        # Nav-Button → Einstellungen öffnen
     strip_tapped         = Signal(int)      # Touch-Leiste: Zone 1–4
+    button_long_pressed  = Signal(int)      # Taste mit "long_action" lange gedrückt
     device_changed       = Signal(str)      # Profil-ID des jetzt aktiven Modells
 
     def __init__(self, parent=None):
@@ -80,6 +82,19 @@ class HIDThread(QObject):
         self._live_timer.timeout.connect(self._update_live_strip)
         self._last_live = None
 
+        # 1-s-Tick: dynamische Tasten (Überwachung, Timer, Umschalter, Mikrofon) nachziehen
+        self._dyn_timer = QTimer(self)
+        self._dyn_timer.setInterval(1000)
+        self._dyn_timer.timeout.connect(self.refresh_dynamic)
+        self._dyn_sig: dict = {}
+
+        # Langer Druck: Taste, die gerade gehalten wird
+        self._held: dict = {}            # btn_index -> {"fired": bool}
+        self._long_timer = QTimer(self)
+        self._long_timer.setSingleShot(True)
+        self._long_timer.setInterval(500)
+        self._long_timer.timeout.connect(self._on_long_timeout)
+
         # 3-s-Reconnect nach Verbindungsabbruch
         self._reconnect_timer = QTimer(self)
         self._reconnect_timer.setInterval(3000)
@@ -93,6 +108,7 @@ class HIDThread(QObject):
         self._running = True
         self._dante_status_timer.start()  # Dante-Status-Polling starten
         self._live_timer.start()
+        self._dyn_timer.start()
         QTimer.singleShot(0, self._try_connect)
 
     def stop(self):
@@ -310,9 +326,23 @@ class HIDThread(QObject):
     def _dispatch_event(self, event: Event):
         if event.type == EventType.BUTTON_DOWN:
             log(f"HID ▶ BUTTON_DOWN  index={event.index}")
+            if self._button(event.index).get("long_action"):
+                # Kurz oder lang? Entscheidung beim Loslassen bzw. nach 500 ms
+                self._held = {event.index: {"fired": False}}
+                self._long_timer.start()
+                return
             if self._scene_action_for("buttons", event.index):
                 return   # Szenenwechsel auf einer LCD-Taste (z. B. AKP05 ohne Navigationstasten)
             self.button_pressed.emit(event.index)
+
+        elif event.type == EventType.BUTTON_UP:
+            held = self._held.pop(event.index, None)
+            if held is not None:
+                self._long_timer.stop()
+                if not held["fired"]:
+                    log(f"HID ▶ kurzer Druck  index={event.index}")
+                    if not self._scene_action_for("buttons", event.index):
+                        self.button_pressed.emit(event.index)
 
         elif event.type == EventType.SCENE_DOWN:
             log(f"HID ▶ SCENE_DOWN  id={event.index!r}")
@@ -350,6 +380,58 @@ class HIDThread(QObject):
             if self._scene_action_for("knobs", event.index):
                 return
             self.knob_pressed.emit(event.index)
+
+    def _button(self, index: int) -> dict:
+        scenes = (self._config or {}).get("scenes", [])
+        if self._current_scene >= len(scenes):
+            return {}
+        return next((b for b in scenes[self._current_scene].get("buttons", [])
+                     if b.get("index") == index), {}) or {}
+
+    def _on_long_timeout(self):
+        for idx, held in self._held.items():
+            if not held["fired"]:
+                held["fired"] = True
+                log(f"HID ▶ langer Druck  index={idx}")
+                long_action = self._button(idx).get("long_action") or {}
+                if not self._navigate(long_action.get("type", "")):
+                    self.button_long_pressed.emit(idx)
+
+    # ── Dynamische Tasten (1-s-Tick, Main-Thread) ─────────────────────────────
+
+    def refresh_dynamic(self):
+        """Lädt Tasten neu, deren Anzeige sich geändert hat (Status, Timer, Umschalter, Mikrofon)."""
+        runtime.tick()
+        if not self._connected or not self._device or not self._config:
+            return
+        scenes = self._config.get("scenes", [])
+        si = self._current_scene
+        if si >= len(scenes):
+            return
+        changed = []
+        for btn in scenes[si].get("buttons", []):
+            k = runtime.key(si, btn.get("index"))
+            sig = runtime.signature(btn, k)
+            if sig is None:
+                continue
+            if self._dyn_sig.get(btn["index"]) != sig:
+                self._dyn_sig[btn["index"]] = sig
+                changed.append((btn, k))
+        if not changed:
+            return
+        try:
+            p = self._profile
+            for btn, k in changed:
+                jpeg = runtime.render(btn, k, p.icon_size, p.icon_rotation)
+                if jpeg:
+                    self._device.set_button_image(btn["index"], jpeg)
+            self._device.finalize_display()
+        except Exception as e:
+            self._on_hid_error(e)
+
+    @property
+    def current_scene(self) -> int:
+        return self._current_scene
 
     def _navigate(self, atype: str) -> bool:
         """Führt scene_prev / scene_home / scene_next aus. True, wenn atype ein Szenenwechsel war."""
@@ -410,6 +492,7 @@ class HIDThread(QObject):
         gen = self._render_gen
         buttons = list(scenes[scene_index].get("buttons", []))
         zones   = list(scenes[scene_index].get("strip", [])) if self._profile.strip_zones else []
+        self._dyn_sig = {}   # dynamische Tasten danach einmal frisch nachziehen
         render_q = self._render_queue
         profile  = self._profile
 
@@ -418,7 +501,7 @@ class HIDThread(QObject):
             rendered = []
             for btn in buttons:
                 try:
-                    jpeg = _render_icon(btn, profile)
+                    jpeg = _render_icon(btn, profile, scene_index)
                 except Exception:
                     try:
                         jpeg = make_icon(btn.get("label", ""), size=profile.icon_size,
@@ -479,8 +562,11 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-def _render_icon(btn: dict, profile: "devices.DeviceProfile") -> bytes:
+def _render_icon(btn: dict, profile: "devices.DeviceProfile", scene_index: int = 0) -> bytes:
     size, rot = profile.icon_size, profile.icon_rotation
+    dyn = runtime.render(btn, runtime.key(scene_index, btn.get("index")), size, rot)
+    if dyn:
+        return dyn
     icon  = btn.get("icon") or {}
     itype = icon.get("type", "text")
     label = btn.get("label", "")
@@ -514,6 +600,8 @@ def _run_action(action: dict):
         return
     atype = action.get("type")
     log(f"ACTION ▶ type={atype!r}  data={action}")
+    if runtime.run_extra(action, _run_action):
+        return
     if atype == "open_app":
         name = action.get("name", "")
         path = action.get("path")

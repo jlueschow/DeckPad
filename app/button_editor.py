@@ -33,8 +33,18 @@ ACTION_TYPES = [
     ("scene_prev",            "Vorherige Szene"),
     ("scene_next",            "Nächste Szene"),
     ("scene_home",            "Erste Szene (Home)"),
+    ("toggle",                "Umschalter (zwei Zustände)"),
+    ("multi",                 "Mehrfach-Aktion"),
+    ("timer",                 "Timer"),
+    ("stopwatch",             "Stoppuhr"),
+    ("mic_mute",              "Mikrofon stumm/an"),
+    ("ha_service",            "Home Assistant"),
+    ("dante_clear",           "Dante: Empfänger trennen"),
     ("none",                  "Keine Aktion"),
 ]
+
+# Aktionstypen mit eigenem Editor aus app/action_widgets.py
+_NEW_ACTION_PAGES = ("toggle", "multi", "timer", "stopwatch", "mic_mute", "ha_service", "dante_clear")
 
 ICON_TYPES = [
     ("text",         "Text-Label"),
@@ -42,6 +52,7 @@ ICON_TYPES = [
     ("app",          "App-Icon"),
     ("file",         "Bilddatei"),
     ("dante_status", "Dante Status (automatisch)"),
+    ("monitor",      "Status aus Überwachung"),
 ]
 
 KNOB_ACTION_TYPES = [
@@ -442,6 +453,26 @@ class ButtonEditorDialog(QDialog):
         none_l.addWidget(QLabel("Dieser Button hat keine Aktion."))
         self._action_stack.addWidget(none_w)
 
+        # Neue Aktionen: vor der Seite „Keine Aktion“ einfügen (Reihenfolge wie ACTION_TYPES)
+        from app.action_widgets import (ToggleEditor, MultiEditor, TimerEditor, HAEditor,
+                                        DanteClearEditor, InfoPage, MiniActionEditor,
+                                        MonitorIconEditor)
+        self._toggle_ed = ToggleEditor()
+        self._multi_ed = MultiEditor()
+        self._timer_ed = TimerEditor()
+        self._ha_ed = HAEditor()
+        self._dclear_ed = DanteClearEditor()
+        new_pages = {
+            "toggle": self._toggle_ed, "multi": self._multi_ed, "timer": self._timer_ed,
+            "stopwatch": InfoPage("Drücken startet, nochmal drücken hält an, ein dritter Druck "
+                                  "setzt zurück. Die Zeit steht auf der Taste."),
+            "mic_mute": InfoPage("Schaltet die Eingangslautstärke von macOS stumm und wieder an. "
+                                 "Die Taste zeigt rot, solange das Mikrofon stumm ist."),
+            "ha_service": self._ha_ed, "dante_clear": self._dclear_ed,
+        }
+        for key in _NEW_ACTION_PAGES:
+            self._action_stack.insertWidget(self._action_stack.count() - 1, new_pages[key])
+
         ga.addWidget(self._action_stack)
         content.addWidget(grp_action)
 
@@ -542,8 +573,27 @@ class ButtonEditorDialog(QDialog):
         fl2.addRow("Datei-Pfad:", file_row)
         self._icon_stack.addWidget(file_page)
 
+        # Page 4: dante_status, Page 5: monitor
+        self._icon_stack.addWidget(InfoPage("Zeigt den Zustand von Dante Voice Control (Bereit, "
+                                            "Aufnahme, Verarbeitung) automatisch an."))
+        self._monitor_icon_ed = MonitorIconEditor()
+        self._monitor_icon_ed.changed.connect(self._update_preview)
+        self._icon_stack.addWidget(self._monitor_icon_ed)
+
         gi.addWidget(self._icon_stack)
         content.addWidget(grp_icon)
+
+        # ── Langer Druck ──
+        grp_long = QGroupBox("Langer Druck (ab 0,5 s)")
+        gll = QVBoxLayout(grp_long)
+        self._long_ed = MiniActionEditor()
+        gll.addWidget(self._long_ed)
+        long_hint = QLabel("Optional. Mit einer Aktion für langen Druck löst der kurze Druck "
+                           "erst beim Loslassen aus.")
+        long_hint.setObjectName("Hint")
+        long_hint.setWordWrap(True)
+        gll.addWidget(long_hint)
+        content.addWidget(grp_long)
         content.addStretch()
 
         scroll.setWidget(content_w)
@@ -624,8 +674,21 @@ class ButtonEditorDialog(QDialog):
                 self._app_path_edit.setText(icon.get("path", ""))
             elif itype == "file":
                 self._file_path_edit.setText(icon.get("path", ""))
+            elif itype == "monitor":
+                self._monitor_icon_ed.load(icon)
 
             action = self._data.get("action") or {}
+            atype_new = action.get("type") if action else None
+            if atype_new == "toggle":
+                self._toggle_ed.load(action)
+            elif atype_new == "timer":
+                self._timer_ed.load(action)
+            elif atype_new == "ha_service":
+                self._ha_ed.load(action)
+            elif atype_new == "dante_clear":
+                self._dclear_ed.load(action)
+            self._multi_ed.load(action if atype_new == "multi" else {})
+            self._long_ed.set_action(self._data.get("long_action"))
             atype = action.get("type", "none") if action else "none"
 
             # dante_route: pending VOR setCurrentIndex setzen — das Signal
@@ -1060,6 +1123,8 @@ class ButtonEditorDialog(QDialog):
             data["icon"] = {"type": "file", "path": self._file_path_edit.text()}
         elif itype_key == "dante_status":
             data["icon"] = {"type": "dante_status"}
+        elif itype_key == "monitor":
+            data["icon"] = self._monitor_icon_ed.data()
         else:
             data["icon"] = {"type": "text"}
 
@@ -1095,8 +1160,26 @@ class ButtonEditorDialog(QDialog):
             data["action"] = {"type": "open_config"}
         elif atype_key in ("scene_prev", "scene_next", "scene_home"):
             data["action"] = {"type": atype_key}
+        elif atype_key == "toggle":
+            data["action"] = self._toggle_ed.data()
+        elif atype_key == "multi":
+            data["action"] = self._multi_ed.data()
+        elif atype_key == "timer":
+            data["action"] = self._timer_ed.data()
+        elif atype_key in ("stopwatch", "mic_mute"):
+            data["action"] = {"type": atype_key}
+        elif atype_key == "ha_service":
+            data["action"] = self._ha_ed.data()
+        elif atype_key == "dante_clear":
+            data["action"] = self._dclear_ed.data()
         else:
             data["action"] = None
+
+        long_action = self._long_ed.action()
+        if long_action:
+            data["long_action"] = long_action
+        else:
+            data.pop("long_action", None)
 
         return data
 
@@ -1710,7 +1793,7 @@ class NavButtonEditorDialog(QDialog):
             import livedata
             self._live_combo = QComboBox()
             self._live_combo.addItem("Beschriftung (Text oben)", "")
-            for key, name in livedata.LIVE_KINDS:
+            for key, name in livedata.kinds():
                 self._live_combo.addItem(name, key)
             gl.addRow("Anzeige:", self._live_combo)
         root.addWidget(grp_label)
