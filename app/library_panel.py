@@ -231,7 +231,7 @@ class PageLibraryPanel(QWidget):
                 "Keine Vorlagen vorhanden.\n\n"
                 "Nutze «In Bibliothek speichern» auf einer Szene, um eine Vorlage anzulegen."
             )
-            lbl.setStyleSheet("color: #8E8E93; padding: 40px; font-size: 13px;")
+            lbl.setStyleSheet(f"color: {C['overlay1']}; padding: 40px; font-size: 13px;")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setWordWrap(True)
             self._scene_layout.addWidget(lbl)
@@ -563,7 +563,7 @@ class _ButtonCard(QFrame):
         text_lbl.setFixedWidth(78)    # Kartenbreite minus 2× Margin
         text_lbl.setMinimumHeight(16)
         text_lbl.setMaximumHeight(30) # max 2 Zeilen
-        text_lbl.setStyleSheet("color: #AEAEB2; font-size: 10px;")
+        text_lbl.setStyleSheet(f"color: {C['subtext0']}; font-size: 10px;")
         text_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
         layout.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignCenter)

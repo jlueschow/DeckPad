@@ -87,6 +87,11 @@ class ConfigManager:
         devices.set_active(self._config["device"])
         for scene in self._config.get("scenes", []):
             self._fit_scene(scene)
+        # Migration: alte Nav-Beschriftung ohne Umlaut
+        for scene in self._config.get("scenes", []):
+            for nav in scene.get("nav_buttons", []):
+                if nav.get("label") == "Zurueck":
+                    nav["label"] = "Zurück"
         # Migration: dante-Konfiguration einfügen falls fehlend
         if "dante" not in self._config:
             self._config["dante"] = {"host": "", "api_key": ""}
@@ -188,6 +193,11 @@ class ConfigManager:
         if self._config is None:
             self.load()
         return self._config
+
+    def set_theme(self, mode: str):
+        """Erscheinungsbild der App: system | light | dark (gilt für alle Geräte)."""
+        self.get()["theme"] = mode
+        self.save()
 
     def set_brightness(self, value: int):
         self.get()["brightness"] = max(0, min(100, value))
@@ -406,7 +416,7 @@ class ConfigManager:
 
     def _default_nav_buttons(self) -> list:
         return [
-            {"id": "prev", "label": "Zurueck", "action": {"type": "scene_prev"}},
+            {"id": "prev", "label": "Zurück", "action": {"type": "scene_prev"}},
             {"id": "home", "label": "Home",    "action": {"type": "scene_home"}},
             {"id": "next", "label": "Weiter",  "action": {"type": "scene_next"}},
         ]

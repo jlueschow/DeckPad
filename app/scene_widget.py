@@ -18,6 +18,7 @@ from PySide6.QtGui import QPixmap, QFont, QTransform, QPainter, QColor, QDrag
 
 from icons import make_icon, load_app_icon
 import devices
+from app.styles import C, D
 
 BASE_DIR     = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLOT_W       = 88
@@ -93,6 +94,7 @@ class ButtonSlot(QWidget):
         self.setFixedSize(SLOT_W, SLOT_H)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("ButtonSlot")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setAcceptDrops(True)
         self._setup_ui()
         self._refresh()
@@ -112,7 +114,6 @@ class ButtonSlot(QWidget):
         font = QFont()
         font.setPointSize(11)
         self._text_label.setFont(font)
-        self._text_label.setStyleSheet("color: #C7C7CC;")
 
         layout.addStretch()
         layout.addWidget(self._icon_label, 0, Qt.AlignmentFlag.AlignCenter)
@@ -246,6 +247,7 @@ class NavButtonSlot(QWidget):
         self.setFixedSize(NAV_BTN_W, NAV_BTN_H)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("NavButtonSlot")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._setup_ui()
         self._refresh()
 
@@ -259,14 +261,13 @@ class NavButtonSlot(QWidget):
         sym_font = QFont()
         sym_font.setPointSize(12)
         self._sym_label.setFont(sym_font)
-        self._sym_label.setStyleSheet("color: #AEAEB2;")
 
         self._text_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self._text_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         txt_font = QFont()
         txt_font.setPointSize(9)
         self._text_label.setFont(txt_font)
-        self._text_label.setStyleSheet("color: #8E8E93;")
+        self._text_label.setObjectName("SlotSub")
 
         layout.addWidget(self._sym_label)
         layout.addWidget(self._text_label)
@@ -350,7 +351,6 @@ class KnobSlot(QWidget):
         font = QFont()
         font.setPointSize(10)
         self._label.setFont(font)
-        self._label.setStyleSheet("color: #C7C7CC;")
 
         layout.addWidget(self._circle, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._label,  0, Qt.AlignmentFlag.AlignCenter)
@@ -358,7 +358,7 @@ class KnobSlot(QWidget):
     def _refresh_circle_style(self, highlight: bool = False):
         r  = self._d // 2
         fs = max(11, self._d // 5)
-        border_color = "#0A84FF" if highlight else "#636366"   # mauve : surface2
+        border_color = C["mauve"] if highlight else D["knobEdge"]
         self._circle.setStyleSheet(
             f"border-radius: {r}px; font-size: {fs}px; border-color: {border_color};"
         )
@@ -370,6 +370,8 @@ class KnobSlot(QWidget):
 
         self._circle.setText(str(idx))
 
+        if label in ("", "—"):
+            label = ""            # freier Regler: keine Platzhalter-Striche anzeigen
         display = label if len(label) <= 10 else label[:9] + "…"
         self._label.setText(display)
 
@@ -549,11 +551,7 @@ class SceneWidget(QWidget):
         pencil_btn.setFlat(True)
         pencil_btn.setFixedSize(22, 22)
         pencil_btn.setToolTip("Umbenennen")
-        pencil_btn.setStyleSheet(
-            "QPushButton { background: transparent; color: #636366; border: none;"
-            " font-size: 14px; padding: 0; }"
-            "QPushButton:hover { color: #FFFFFF; }"
-        )
+        pencil_btn.setObjectName("IconButton")
         pencil_btn.clicked.connect(self.rename_requested)
         name_row.addWidget(pencil_btn)
         name_row.addStretch()

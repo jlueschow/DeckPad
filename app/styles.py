@@ -1,49 +1,118 @@
 """
-Dark-Theme — macOS-inspiriertes Farbschema.
-Neutrale Apple-Graustufen + macOS-Blau als Akzent.
-Kontrastverhältnisse >= 7:1 überall (WCAG AAA).
+Theme für DeckPad: Hell, Dunkel oder wie macOS (Einstellung "theme": system | light | dark).
+
+C enthält die Farben des aktiven Themes. Das Dict wird beim Umschalten an Ort und Stelle
+aktualisiert, damit `from app.styles import C` in anderen Modulen gültig bleibt.
+D sind die Farben der Gerätevorschau. Sie bleiben in beiden Themes dunkel, weil die echten
+LCD-Tasten so aussehen.
+
+Schlüsselnamen (mauve, crust, …) sind historisch; "mauve" ist der Akzent (macOS-Blau).
 """
 
-# ── Farbpalette ────────────────────────────────────────────────────────────────
-# Angelehnt an macOS Dark Mode Systemfarben
-C = {
-    # Hintergründe — reine Graustufen, kein Blau-/Lila-Cast
-    "base":     "#1C1C1E",    # Hauptfenster (macOS window bg)
-    "mantle":   "#2C2C2E",    # Panels, Header, Tab-Leiste
-    "crust":    "#111113",    # Tiefste Ebene, fast Schwarz
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
 
-    # Erhobene Flächen
-    "surface0": "#3A3A3C",    # Karten, Inputs, Button-Slots
-    "surface1": "#48484A",    # Hover-States
-    "surface2": "#636366",    # Starke Trennlinien
+THEME_SYSTEM, THEME_LIGHT, THEME_DARK = "system", "light", "dark"
+THEME_CHOICES = [
+    (THEME_SYSTEM, "Wie macOS"),
+    (THEME_LIGHT,  "Hell"),
+    (THEME_DARK,   "Dunkel"),
+]
 
-    # Text — klare Hierarchie, hoher Kontrast
-    "text":     "#FFFFFF",    # Primär (Überschriften, wichtige Labels)
-    "subtext1": "#F2F2F7",    # Körpertext, Listeneinträge
-    "subtext0": "#C7C7CC",    # Sekundäre Labels, inaktive Tabs
-    "overlay1": "#AEAEB2",    # Tertiär / Hints
-    "overlay0": "#8E8E93",    # Placeholder / Disabled
-
-    # Akzentfarbe — macOS System-Blau (Dark Mode)
-    "mauve":    "#0A84FF",    # Primärer Akzent (wird als Akzent-Alias genutzt)
-    "blue":     "#0A84FF",
-
-    # Semantische Farben (macOS-Systemfarben Dark Mode)
-    "green":    "#32D74B",
-    "red":      "#FF453A",
-    "yellow":   "#FFD60A",
-    "peach":    "#FF9F0A",    # orange
-    "teal":     "#5AC8FA",    # cyan
+PALETTES = {
+    THEME_DARK: {
+        "base":     "#1C1C1E",   # Fensterhintergrund
+        "mantle":   "#2C2C2E",   # Panels, Gruppen
+        "crust":    "#161618",   # Kopfleiste
+        "surface0": "#3A3A3C",   # Eingabefelder
+        "surface1": "#48484A",   # Hover, Standard-Buttons
+        "surface2": "#636366",   # Rahmen von Feldern
+        "border":   "#38383B",   # feine Trennlinien
+        "hover":    "rgba(255,255,255,0.06)",
+        "text":     "#FFFFFF",
+        "subtext1": "#F2F2F7",
+        "subtext0": "#C7C7CC",
+        "overlay1": "#AEAEB2",
+        "overlay0": "#8E8E93",
+        "mauve":    "#0A84FF",
+        "blue":     "#0A84FF",
+        "green":    "#32D74B",
+        "red":      "#FF453A",
+        "yellow":   "#FFD60A",
+        "peach":    "#FF9F0A",
+        "teal":     "#5AC8FA",
+    },
+    THEME_LIGHT: {
+        "base":     "#F5F5F7",
+        "mantle":   "#FFFFFF",
+        "crust":    "#ECECEF",
+        "surface0": "#FFFFFF",
+        "surface1": "#F2F2F5",
+        "surface2": "#C7C7CC",
+        "border":   "#DCDCE0",
+        "hover":    "rgba(0,0,0,0.05)",
+        "text":     "#1D1D1F",
+        "subtext1": "#3A3A3C",
+        "subtext0": "#6E6E73",
+        "overlay1": "#8A8A8F",
+        "overlay0": "#AEAEB2",
+        "mauve":    "#007AFF",
+        "blue":     "#007AFF",
+        "green":    "#248A3D",
+        "red":      "#D70015",
+        "yellow":   "#A05A00",
+        "peach":    "#C93400",
+        "teal":     "#0071A4",
+    },
 }
 
-APP_STYLE = f"""
+# Gerätevorschau (beide Themes)
+D = {
+    "body":     "#202124",
+    "edge":     "#0C0C0D",
+    "key":      "#0F0F11",
+    "keyEdge":  "#2C2C30",
+    "keyHover": "#1A1A1E",
+    "knob":     "#3A3B40",
+    "knobEdge": "#55565C",
+    "label":    "#D1D1D6",
+    "labelDim": "#8E8E93",
+}
+
+C = dict(PALETTES[THEME_DARK])
+_current = THEME_DARK
+
+# Kleine Vektor-Symbole für das Stylesheet (selbst gezeichnet). Qt-Stylesheets brauchen
+# dafür eine Datei; sie werden je Farbe einmal ins Temp-Verzeichnis geschrieben.
+_SVG = {
+    "chevron": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+               '<path d="M2 3.5l3 3 3-3" fill="none" stroke="{c}" stroke-width="1.6" '
+               'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    "check":   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12">'
+               '<path d="M2.5 6.3l2.4 2.4 4.6-5" fill="none" stroke="{c}" stroke-width="1.8" '
+               'stroke-linecap="round" stroke-linejoin="round"/></svg>',
+}
+
+
+def _icon(name: str, color: str) -> str:
+    import os, tempfile
+    folder = os.path.join(tempfile.gettempdir(), "deckpad-theme")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f"{name}-{color.lstrip('#')}.svg")
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(_SVG[name].replace("{c}", color))
+    return path.replace(os.sep, "/")
+
+
+def build_style() -> str:
+    return f"""
 
 /* ═══════════════════════════════════════════════════════════════════════════════
    BASIS
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 QWidget {{
-    background-color: {C["base"]};
     color: {C["text"]};
     font-family: -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
     font-size: 13px;
@@ -53,13 +122,40 @@ QMainWindow, QDialog {{
     background-color: {C["base"]};
 }}
 
+/* Beschriftungen nie mit eigenem Hintergrund: sonst entstehen Kästen auf Panels */
+QLabel, QCheckBox, QRadioButton {{
+    background: transparent;
+}}
+
+QLabel#Hint {{
+    color: {C["overlay1"]};
+    font-size: 11px;
+}}
+
+QPushButton#IconButton {{
+    background: transparent;
+    color: {C["overlay1"]};
+    border: none;
+    font-size: 14px;
+    padding: 0;
+    min-height: 0;
+}}
+
+QPushButton#IconButton:hover {{
+    color: {C["text"]};
+}}
+
 /* ═══════════════════════════════════════════════════════════════════════════════
    HEADER-LEISTE
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 QFrame#HeaderBar {{
     background-color: {C["crust"]};
-    border-bottom: 1px solid {C["surface0"]};
+    border-bottom: 1px solid {C["border"]};
+}}
+
+QFrame#HeaderBar QLabel {{
+    background: transparent;
 }}
 
 QLabel#AppTitle {{
@@ -81,8 +177,8 @@ QTabWidget::pane {{
 }}
 
 QTabBar {{
-    background: {C["base"]};
-    border-bottom: 1px solid {C["surface0"]};
+    background: transparent;
+    border-bottom: 1px solid {C["border"]};
 }}
 
 QTabBar::tab {{
@@ -104,7 +200,7 @@ QTabBar::tab:selected {{
 
 QTabBar::tab:hover:!selected {{
     color: {C["subtext1"]};
-    background: rgba(255,255,255,0.06);
+    background: {C["hover"]};
 }}
 
 /* ═══════════════════════════════════════════════════════════════════════════════
@@ -233,13 +329,10 @@ QComboBox::drop-down {{
 }}
 
 QComboBox::down-arrow {{
-    image: none;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid {C["subtext0"]};
-    width: 0;
-    height: 0;
-    margin-right: 7px;
+    image: url("{_icon('chevron', C['subtext0'])}");
+    width: 10px;
+    height: 10px;
+    margin-right: 8px;
 }}
 
 QComboBox QAbstractItemView {{
@@ -379,7 +472,7 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
 
 QGroupBox {{
     background-color: {C["mantle"]};
-    border: 1px solid {C["surface2"]};
+    border: 1px solid {C["border"]};
     border-radius: 10px;
     margin-top: 22px;
     padding: 14px 14px 12px 14px;
@@ -389,16 +482,13 @@ QGroupBox {{
 QGroupBox::title {{
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    left: 12px;
-    top: 4px;
-    padding: 2px 10px;
-    background-color: {C["base"]};
-    color: {C["mauve"]};
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    border: 1px solid {C["surface2"]};
-    border-radius: 5px;
+    left: 4px;
+    top: 2px;
+    padding: 0 0 4px 0;
+    background: transparent;
+    color: {C["subtext0"]};
+    font-size: 12px;
+    font-weight: 600;
 }}
 
 /* ═══════════════════════════════════════════════════════════════════════════════
@@ -463,24 +553,28 @@ QLabel#Subtitle {{
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 QFrame#DeviceFrame {{
-    background-color: {C["mantle"]};
-    border: 1px solid {C["surface2"]};
-    border-radius: 14px;
+    background-color: {D["body"]};
+    border: 1px solid {D["edge"]};
+    border-radius: 18px;
+}}
+
+QFrame#DeviceFrame QLabel {{
+    color: {D["label"]};
 }}
 
 QWidget#ButtonSlot {{
-    background-color: {C["surface0"]};
-    border: 1.5px solid {C["surface2"]};
+    background-color: {D["key"]};
+    border: 1.5px solid {D["keyEdge"]};
     border-radius: 10px;
 }}
 
 QWidget#ButtonSlot:hover {{
-    background-color: {C["surface1"]};
+    background-color: {D["keyHover"]};
     border-color: {C["mauve"]};
 }}
 
 QWidget#ButtonSlot[dropTarget="true"] {{
-    background-color: {C["surface1"]};
+    background-color: {D["keyHover"]};
     border: 2px dashed {C["mauve"]};
 }}
 
@@ -490,20 +584,24 @@ QWidget#KnobSlot {{
 
 /* KnobCircle: border-radius wird inline per Diameter gesetzt (variiert je Größe) */
 QLabel#KnobCircle {{
-    background-color: {C["surface1"]};
-    border: 2.5px solid {C["surface2"]};
-    color: {C["subtext0"]};
+    background-color: {D["knob"]};
+    border: 2.5px solid {D["knobEdge"]};
+    color: {D["label"]};
     font-weight: 700;
 }}
 
 QWidget#NavButtonSlot {{
-    background-color: {C["surface0"]};
-    border: 1.5px solid {C["surface2"]};
+    background-color: {D["key"]};
+    border: 1.5px solid {D["keyEdge"]};
     border-radius: 8px;
 }}
 
+QFrame#DeviceFrame QLabel#SlotSub {{
+    color: {D["labelDim"]};
+}}
+
 QWidget#NavButtonSlot[hovered="true"] {{
-    background-color: {C["surface1"]};
+    background-color: {D["keyHover"]};
     border-color: {C["mauve"]};
 }}
 
@@ -577,6 +675,7 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: {C["mauve"]};
     border-color: {C["mauve"]};
+    image: url("{_icon('check', '#FFFFFF')}");
 }}
 
 /* ═══════════════════════════════════════════════════════════════════════════════
@@ -592,4 +691,130 @@ QToolTip {{
     font-size: 12px;
 }}
 
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+   SZENEN-LEISTE (Hauptfenster)
+   ═══════════════════════════════════════════════════════════════════════════════ */
+
+QWidget#SceneBar {{
+    background: {C["mantle"]};
+    border-bottom: 1px solid {C["border"]};
+}}
+
+QWidget#SceneBar QLabel {{
+    color: {C["subtext0"]};
+    font-size: 12px;
+}}
+
+QTabBar#SceneTabs {{
+    border: none;
+}}
+
+QTabBar#SceneTabs::tab {{
+    background: transparent;
+    color: {C["subtext1"]};
+    padding: 6px 16px;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 500;
+}}
+
+QTabBar#SceneTabs::tab:selected {{
+    color: {C["mauve"]};
+    border-bottom: 2px solid {C["mauve"]};
+}}
+
+QTabBar#SceneTabs::tab:hover:!selected {{
+    color: {C["text"]};
+}}
+
+/* Ereignis-Log: bewusst immer dunkel wie ein Terminal (farbige Präfixe) */
+QTextEdit#LogView {{
+    background: #1C1C1E;
+    color: #E5E5E7;
+    border: 1px solid {C["border"]};
+    border-radius: 6px;
+}}
 """
+
+
+class _ThemeNotifier(QObject):
+    changed = Signal(str)   # "light" oder "dark"
+
+
+notifier = _ThemeNotifier()
+_mode = THEME_SYSTEM
+_hooked = False
+
+
+def resolve(mode: str) -> str:
+    """system → light/dark nach macOS-Einstellung."""
+    if mode in (THEME_LIGHT, THEME_DARK):
+        return mode
+    try:
+        scheme = QGuiApplication.styleHints().colorScheme()
+        return THEME_LIGHT if scheme == Qt.ColorScheme.Light else THEME_DARK
+    except Exception:
+        return THEME_DARK
+
+
+def current() -> str:
+    return _current
+
+
+def _palette() -> QPalette:
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window:          C["base"],
+        QPalette.ColorRole.WindowText:      C["text"],
+        QPalette.ColorRole.Base:            C["surface0"],
+        QPalette.ColorRole.AlternateBase:   C["mantle"],
+        QPalette.ColorRole.Text:            C["text"],
+        QPalette.ColorRole.Button:          C["surface1"],
+        QPalette.ColorRole.ButtonText:      C["text"],
+        QPalette.ColorRole.ToolTipBase:     C["surface1"],
+        QPalette.ColorRole.ToolTipText:     C["text"],
+        QPalette.ColorRole.PlaceholderText: C["overlay0"],
+        QPalette.ColorRole.Highlight:       C["mauve"],
+        QPalette.ColorRole.HighlightedText: "#FFFFFF",
+        QPalette.ColorRole.Link:            C["mauve"],
+        # Fusion zeichnet Kanten (z. B. Reiterleiste) mit diesen Rollen; Standard wäre weiß
+        QPalette.ColorRole.Light:           C["border"],
+        QPalette.ColorRole.Midlight:        C["border"],
+        QPalette.ColorRole.Mid:             C["border"],
+        QPalette.ColorRole.Dark:            C["border"],
+        QPalette.ColorRole.Shadow:          C["border"],
+    }
+    for role, col in roles.items():
+        pal.setColor(role, QColor(col))
+    return pal
+
+
+def apply_theme(app, mode: str = None):
+    """
+    Setzt Palette und Stylesheet für die ganze App. mode: system | light | dark.
+    Ohne mode wird die zuletzt gesetzte Einstellung neu angewandt (z. B. nach
+    einem Wechsel des macOS-Erscheinungsbilds).
+    """
+    global _current, _mode, _hooked
+    if mode is not None:
+        _mode = mode if mode in PALETTES or mode == THEME_SYSTEM else THEME_SYSTEM
+    resolved = resolve(_mode)
+    C.clear()
+    C.update(PALETTES[resolved])
+    _current = resolved
+    app.setPalette(_palette())
+    app.setStyleSheet(build_style())
+    if not _hooked:
+        try:
+            app.styleHints().colorSchemeChanged.connect(
+                lambda _s: _mode == THEME_SYSTEM and apply_theme(app))
+            _hooked = True
+        except Exception:
+            pass
+    notifier.changed.emit(resolved)
+
+
+# Rückwärtskompatibel (take_screenshots.py u. a.): Stylesheet des Standard-Themes
+APP_STYLE = build_style()

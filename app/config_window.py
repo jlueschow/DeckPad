@@ -39,13 +39,18 @@ class ConfigWindow(QMainWindow):
         self.resize(980, 680)
         # Stylesheet wird global via app.setStyleSheet() in app_main.py gesetzt
         self._hid_thread = None   # wird von aussen gesetzt
+        self._connected  = False
         self._setup_ui()
+        # Farben, die im Code gesetzt werden, beim Theme-Wechsel nachziehen
+        from app.styles import notifier
+        notifier.changed.connect(lambda _t: self.set_connected(self._connected))
         self._load_scenes()
 
     def set_hid_thread(self, thread):
         self._hid_thread = thread
 
     def set_connected(self, connected: bool):
+        self._connected = connected
         if connected:
             self._status_dot.setText("●")
             self._status_dot.setStyleSheet(f"color: {C['green']}; font-size: 14px;")
@@ -135,37 +140,20 @@ class ConfigWindow(QMainWindow):
 
         # Szenen-Auswahl-Leiste
         selector_bar = QWidget()
+        selector_bar.setObjectName("SceneBar")
+        selector_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         selector_bar.setFixedHeight(44)
-        selector_bar.setStyleSheet(f"background:{C['mantle']}; "
-                                     f"border-bottom: 1px solid {C['surface0']};")
         sl = QHBoxLayout(selector_bar)
         sl.setContentsMargins(20, 0, 20, 0)
         sl.setSpacing(6)
 
         scene_label = QLabel("Szene:")
-        scene_label.setStyleSheet(f"color:{C['subtext0']}; font-size:12px;")
         sl.addWidget(scene_label)
 
         self._scene_tabs = QTabBar()
         self._scene_tabs.setExpanding(False)
-        self._scene_tabs.setStyleSheet(f"""
-            QTabBar::tab {{
-                background: transparent;
-                color: {C['subtext1']};
-                padding: 6px 16px;
-                border-bottom: 2px solid transparent;
-                border-radius: 0;
-                font-size: 12px;
-                font-weight: 500;
-            }}
-            QTabBar::tab:selected {{
-                color: {C['mauve']};
-                border-bottom: 2px solid {C['mauve']};
-            }}
-            QTabBar::tab:hover:!selected {{
-                color: {C['text']};
-            }}
-        """)
+        self._scene_tabs.setDrawBase(False)
+        self._scene_tabs.setObjectName("SceneTabs")
         self._scene_tabs.currentChanged.connect(self._on_scene_tab_changed)
         sl.addWidget(self._scene_tabs)
 
@@ -601,6 +589,19 @@ class ConfigWindow(QMainWindow):
             )
             return fl
 
+        # ── Darstellung ───────────────────────────────────────────────────────
+        from app.styles import THEME_CHOICES
+        look_grp = QGroupBox("Darstellung")
+        look_l = _form(look_grp)
+        self._theme_combo = QComboBox()
+        for key, name in THEME_CHOICES:
+            self._theme_combo.addItem(name, key)
+        self._theme_combo.setCurrentIndex(
+            max(0, self._theme_combo.findData(cfg.get().get("theme", "system"))))
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        look_l.addRow("Erscheinungsbild:", self._theme_combo)
+        layout.addWidget(look_grp)
+
         # ── Gerät ─────────────────────────────────────────────────────────────
         device_grp = QGroupBox("Gerät")
         device_l = _form(device_grp)
@@ -653,7 +654,7 @@ class ConfigWindow(QMainWindow):
             "macOS: launchd-Plist in ~/Library/LaunchAgents/\n"
             "Windows: Registrierungseintrag HKCU\\...\\Run"
         )
-        autostart_hint.setStyleSheet("color: #636366; font-size: 11px;")
+        autostart_hint.setObjectName("Hint")
         autostart_l.addWidget(self._autostart_cb)
         autostart_l.addWidget(autostart_hint)
         layout.addWidget(autostart_grp)
@@ -699,7 +700,7 @@ class ConfigWindow(QMainWindow):
         dante_hint = QLabel(
             "API-Key wird im Klartext in config.json gespeichert."
         )
-        dante_hint.setStyleSheet("color: #636366; font-size: 11px;")
+        dante_hint.setObjectName("Hint")
         dante_hint.setWordWrap(True)
         dante_l.addRow("", dante_hint)
         layout.addWidget(dante_grp)
@@ -714,7 +715,7 @@ class ConfigWindow(QMainWindow):
                          "data", "config.json")
         )
         cfg_path_lbl.setWordWrap(True)
-        cfg_path_lbl.setStyleSheet("color: #8e8e93; font-size: 11px;")
+        cfg_path_lbl.setObjectName("Hint")
         info_l.addRow("Config-Pfad:", cfg_path_lbl)
         layout.addWidget(info_grp)
 
@@ -751,6 +752,13 @@ class ConfigWindow(QMainWindow):
         self._bright_slider.blockSignals(False)
         self._bright_value.setText(f"{self._bright_slider.value()}%")
         self._load_scenes()
+
+    def _on_theme_changed(self, _idx: int):
+        from PySide6.QtWidgets import QApplication
+        from app.styles import apply_theme
+        mode = self._theme_combo.currentData()
+        cfg.set_theme(mode)
+        apply_theme(QApplication.instance(), mode)
 
     def _on_brightness_changed(self, value: int):
         self._bright_value.setText(f"{value}%")
@@ -789,11 +797,11 @@ class ConfigWindow(QMainWindow):
 
         if not host:
             self._dante_status_lbl.setText("Kein Host eingetragen.")
-            self._dante_status_lbl.setStyleSheet("color: #ff6b6b; font-size: 12px;")
+            self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
             return
 
         self._dante_status_lbl.setText("Verbinde…")
-        self._dante_status_lbl.setStyleSheet("color: #636366; font-size: 12px;")
+        self._dante_status_lbl.setStyleSheet(f"color: {C['overlay1']}; font-size: 12px;")
 
         def test_in_thread():
             try:
@@ -814,13 +822,13 @@ class ConfigWindow(QMainWindow):
                 self._dante_status_lbl.setText(
                     f"• Verbunden  — Domains: {', '.join(domains)}"
                 )
-                self._dante_status_lbl.setStyleSheet("color: #a6e3a1; font-size: 12px;")
+                self._dante_status_lbl.setStyleSheet(f"color: {C['green']}; font-size: 12px;")
             except urllib.error.URLError as e:
                 self._dante_status_lbl.setText(f"Nicht erreichbar: {e.reason}")
-                self._dante_status_lbl.setStyleSheet("color: #ff6b6b; font-size: 12px;")
+                self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
             except Exception as e:
                 self._dante_status_lbl.setText(f"Fehler: {str(e)[:50]}")
-                self._dante_status_lbl.setStyleSheet("color: #ff6b6b; font-size: 12px;")
+                self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 12px;")
 
         thread = threading.Thread(target=test_in_thread, daemon=True)
         thread.start()

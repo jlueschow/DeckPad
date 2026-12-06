@@ -70,7 +70,7 @@ class LogWindow(QDialog):
             "<span style='color:#FFD60A'>gelb</span> Knob-Druck  "
             "<span style='color:#30D158'>grün</span> Aktion"
         )
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         hint.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(hint)
 
@@ -80,10 +80,7 @@ class LogWindow(QDialog):
         f.setPointSize(11)
         f.setStyleHint(QFont.StyleHint.Monospace)
         self._text.setFont(f)
-        self._text.setStyleSheet(
-            "QTextEdit { background: #1C1C1E; color: #E5E5E7; "
-            "border: 1px solid #3A3A3C; border-radius: 6px; }"
-        )
+        self._text.setObjectName("LogView")
         lay.addWidget(self._text, 1)
 
         btn_row = QHBoxLayout()

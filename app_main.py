@@ -93,14 +93,14 @@ def main():
     # QScrollBar, QGroupBox etc. und zeichnet alles nativ hell.
     app.setStyle("Fusion")
 
-    # ── Globales Stylesheet — gilt für alle Fenster inkl. Dialoge ─────────────
-    from app.styles import APP_STYLE
-    app.setStyleSheet(APP_STYLE)
-
     # ── App-Module erst NACH QApplication importieren ─────────────────────────
     # (Quartz/AppKit via actions.py darf nicht vor QApplication initialisiert werden)
-    from config.config_manager import _init_user_data
+    from config.config_manager import _init_user_data, cfg
     _init_user_data()   # Nutzerdaten-Verzeichnis beim ersten Start anlegen (Bundle)
+
+    # ── Theme (hell/dunkel/wie macOS) — gilt für alle Fenster inkl. Dialoge ───
+    from app.styles import apply_theme
+    apply_theme(app, cfg.get().get("theme", "system"))
 
     from app.menu_bar import MenuBarApp
 

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QSpinBox, QColorDialog, QScrollArea, QSplitter
 )
 from PySide6.QtCore import Qt, Signal, QSize, QThread
+from app.styles import C, D
 from PySide6.QtGui import QPixmap, QFont, QColor
 
 from app.scene_widget import _icon_to_pixmap
@@ -154,10 +155,12 @@ class _LibraryButtonCard(QFrame):
 
     clicked_assign = Signal(dict)
 
-    _STYLE = (
-        "QFrame { background: #2C2C2E; border: 1px solid #3A3A3C; border-radius: 8px; }"
-        "QFrame:hover { background: #3A3A3C; border-color: #636366; }"
-    )
+    @staticmethod
+    def _style() -> str:
+        return (
+            f"QFrame#LibCard {{ background: {C['mantle']}; border: 1px solid {C['border']}; border-radius: 8px; }}"
+            f"QFrame#LibCard:hover {{ background: {C['surface1']}; border-color: {C['mauve']}; }}"
+        )
 
     def __init__(self, btn: dict, parent=None):
         super().__init__(parent)
@@ -165,7 +168,8 @@ class _LibraryButtonCard(QFrame):
         self.setFixedSize(76, 92)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setStyleSheet(self._STYLE)
+        self.setObjectName("LibCard")
+        self.setStyleSheet(self._style())
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 6, 4, 4)
@@ -242,7 +246,7 @@ class ButtonEditorDialog(QDialog):
         self._preview_lbl.setFixedSize(76, 76)
         self._preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._preview_lbl.setStyleSheet(
-            "background: #3A3A3C; border: 1px solid #636366; border-radius: 8px;"
+            f"background: {D['key']}; border: 1px solid {D['keyEdge']}; border-radius: 8px;"
         )
         preview_row.addWidget(self._preview_lbl)
         preview_row.addSpacing(16)
@@ -252,7 +256,7 @@ class ButtonEditorDialog(QDialog):
         f = QFont(); f.setPointSize(15); f.setBold(True)
         title_lbl.setFont(f)
         slot_lbl = QLabel(f"Slot {self._data.get('index', '?')}")
-        slot_lbl.setStyleSheet("color: #AEAEB2; font-size: 12px;")
+        slot_lbl.setObjectName("Subtitle")
         title_col.addWidget(title_lbl)
         title_col.addWidget(slot_lbl)
         title_col.addStretch()
@@ -329,7 +333,7 @@ class ButtonEditorDialog(QDialog):
         self._act_keys = QLineEdit()
         self._act_keys.setPlaceholderText("cmd+shift+4")
         hint = QLabel("Modifier: cmd, shift, alt, ctrl — z. B. cmd+z, f12, space")
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         sc_l.addRow("Tasten:", self._act_keys)
         sc_l.addRow("", hint)
         self._action_stack.addWidget(sc_w)
@@ -353,7 +357,7 @@ class ButtonEditorDialog(QDialog):
         # Status + Refresh
         dante_top = QHBoxLayout()
         self._dante_status_lbl = QLabel("Geräte werden geladen…")
-        self._dante_status_lbl.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        self._dante_status_lbl.setObjectName("Hint")
         _dante_refresh_btn = QPushButton("Aktualisieren")
         _dante_refresh_btn.setObjectName("GhostButton")
         _dante_refresh_btn.setFixedWidth(110)
@@ -373,7 +377,7 @@ class ButtonEditorDialog(QDialog):
             ("Sender-Gerät",    3), ("TX-Kanal",  2),
         ]:
             _lbl = QLabel(_title)
-            _lbl.setStyleSheet("color: #636366; font-size: 11px;")
+            _lbl.setObjectName("Hint")
             _hdr_l.addWidget(_lbl, _stretch)
         dante_outer.addWidget(_hdr)
 
@@ -491,7 +495,7 @@ class ButtonEditorDialog(QDialog):
         bg_row.addWidget(QLabel("Hintergrundfarbe"))
         bg_row.addStretch()
         emoji_hint = QLabel("Emoji hier einfügen — Vorschau oben links.")
-        emoji_hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        emoji_hint.setObjectName("Hint")
         el.addRow("Emoji:", self._emoji_edit)
         el.addRow("", emoji_hint)
         el.addRow("Hintergrund:", bg_row)
@@ -517,7 +521,7 @@ class ButtonEditorDialog(QDialog):
             "Icon wird beim ersten Auswählen automatisch extrahiert."
         )
         app_icon_hint.setWordWrap(True)
-        app_icon_hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        app_icon_hint.setObjectName("Hint")
         al.addRow("", app_icon_hint)
         self._icon_stack.addWidget(app_icon_page)
 
@@ -710,7 +714,7 @@ class ButtonEditorDialog(QDialog):
         """Startet den DDM-Geräte-Loader (Hintergrund-Thread, non-blocking)."""
         dante_cfg = cfg.get().get("dante", {})
         self._dante_status_lbl.setText("Geräte werden geladen…")
-        self._dante_status_lbl.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        self._dante_status_lbl.setObjectName("Hint")
         if self._dante_loader and self._dante_loader.isRunning():
             self._dante_loader.quit()
             self._dante_loader.wait(500)
@@ -739,11 +743,11 @@ class ButtonEditorDialog(QDialog):
         self._dante_status_lbl.setText(
             f"{len(rx_devs)} Empfänger, {len(tx_devs)} Sender geladen."
         )
-        self._dante_status_lbl.setStyleSheet("color: #30D158; font-size: 11px;")
+        self._dante_status_lbl.setStyleSheet(f"color: {C['green']}; font-size: 11px;")
 
     def _dante_on_load_failed(self, msg: str):
         self._dante_status_lbl.setText(f"Fehler: {msg}")
-        self._dante_status_lbl.setStyleSheet("color: #FF453A; font-size: 11px;")
+        self._dante_status_lbl.setStyleSheet(f"color: {C['red']}; font-size: 11px;")
 
     # ── Dante DDM — Zeilen-Verwaltung ────────────────────────────────────────
 
@@ -777,9 +781,9 @@ class ButtonEditorDialog(QDialog):
         del_btn = QPushButton("×")
         del_btn.setFixedSize(26, 26)
         del_btn.setStyleSheet(
-            "QPushButton { color: #FF453A; background: transparent; "
-            "border: 1px solid #3A3A3C; border-radius: 4px; font-weight: bold; }"
-            "QPushButton:hover { background: #3A3A3C; }"
+            f"QPushButton {{ color: {C['red']}; background: transparent; "
+            f"border: 1px solid {C['border']}; border-radius: 4px; font-weight: bold; padding: 0; min-height: 0; }}"
+            f"QPushButton:hover {{ background: {C['surface1']}; }}"
         )
 
         row_l.addWidget(rx_dev, 3)
@@ -1029,7 +1033,7 @@ class ButtonEditorDialog(QDialog):
         r, g, b = self._emoji_bg_color
         self._emoji_bg_btn.setStyleSheet(
             f"background-color: rgb({r},{g},{b}); "
-            f"border: 1px solid #636366; border-radius: 4px;"
+            f"border: 1px solid {C['surface2']}; border-radius: 4px;"
         )
 
     def _update_preview(self):
@@ -1121,7 +1125,7 @@ class ButtonEditorDialog(QDialog):
         lay.addWidget(title)
 
         hint = QLabel("Klicken zum Übernehmen")
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         lay.addWidget(hint)
 
         # Kategorie-Auswahl
@@ -1318,7 +1322,7 @@ class KnobEditorDialog(QDialog):
         self._key_cw  = QLineEdit(); self._key_cw.setPlaceholderText("right / equal / …")
         self._key_ccw = QLineEdit(); self._key_ccw.setPlaceholderText("left / minus / …")
         hint = QLabel("Modifier: cmd, shift, alt, ctrl")
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         sc_l.addRow("CW  (→):", self._key_cw)
         sc_l.addRow("CCW (←):", self._key_ccw)
         sc_l.addRow("", hint)
@@ -1358,7 +1362,7 @@ class KnobEditorDialog(QDialog):
         gp = QVBoxLayout(grp_press)
 
         press_hint = QLabel("Aus der Bibliothek wählen oder manuell konfigurieren:")
-        press_hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        press_hint.setObjectName("Hint")
         gp.addWidget(press_hint)
 
         press_type_row = QHBoxLayout()
@@ -1490,7 +1494,7 @@ class KnobEditorDialog(QDialog):
         lay.addWidget(title)
 
         hint = QLabel("Klicken → Druck-Aktion übernehmen")
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         lay.addWidget(hint)
 
         self._lib_cat_combo = QComboBox()
@@ -1689,7 +1693,7 @@ class NavButtonEditorDialog(QDialog):
             "Standardmäßig wechseln diese Buttons zwischen Szenen.\n"
             "Du kannst die Aktion auch auf etwas anderes legen."
         )
-        hint_lbl.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint_lbl.setObjectName("Hint")
         hint_lbl.setWordWrap(True)
         root.addWidget(hint_lbl)
 
@@ -1786,7 +1790,7 @@ class NavButtonEditorDialog(QDialog):
         self._act_keys = QLineEdit()
         self._act_keys.setPlaceholderText("cmd+shift+4")
         hint = QLabel("Modifier: cmd, shift, alt, ctrl — z. B. cmd+z, f12, space")
-        hint.setStyleSheet("color: #8E8E93; font-size: 11px;")
+        hint.setObjectName("Hint")
         sc_l.addRow("Tasten:", self._act_keys)
         sc_l.addRow("", hint)
         self._action_stack.addWidget(sc_w)
