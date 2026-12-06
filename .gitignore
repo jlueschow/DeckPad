@@ -64,3 +64,6 @@ secrets.py
 # Daten-Backup, nie auf GitHub. Laufzeit-Ort: ~/Library/Application Support/DeckPad/plugins/
 plugins/
 private/
+
+# Importierte Icons (aus Herstellerprofilen, nur lokal)
+data/icons/

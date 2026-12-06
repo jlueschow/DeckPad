@@ -1520,6 +1520,7 @@ class KnobEditorDialog(QDialog):
         splitter.addWidget(scroll)
         splitter.addWidget(self._build_library_panel())
         splitter.setSizes([420, 280])
+        self._splitter = splitter
         root.addWidget(splitter, 1)
 
         # ── Feste Button-Leiste ───────────────────────────────────────────────

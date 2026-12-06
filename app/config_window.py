@@ -311,7 +311,7 @@ class _Inspector(QFrame):
             elif t == "Slot leeren":
                 b.setText("Leeren")
         for lbl in dlg.findChildren(QLabel):
-            if lbl.text() == "Button bearbeiten":
+            if lbl.text().endswith("bearbeiten"):
                 lbl.setText(title)
         dlg.finished.connect(self._on_finished)
         self._editor = dlg
@@ -556,8 +556,8 @@ class ConfigWindow(QMainWindow):
         sl.addWidget(lib_lbl)
         self._lib_nav = QListWidget()
         self._lib_nav.setObjectName("PageList")
-        self._lib_nav.addItems(["Seiten-Vorlagen", "Eigene Tasten"])
-        self._lib_nav.setFixedHeight(70)
+        self._lib_nav.addItems(["Seiten-Vorlagen", "Eigene Tasten", "Ajazz-Profil importieren …"])
+        self._lib_nav.setFixedHeight(102)
         self._lib_nav.itemClicked.connect(self._on_lib_clicked)
         sl.addWidget(self._lib_nav)
 
@@ -733,6 +733,10 @@ class ConfigWindow(QMainWindow):
 
     def _on_lib_clicked(self, item):
         row = self._lib_nav.row(item)
+        if row == 2:
+            self._lib_nav.clearSelection()
+            self._import_profile()
+            return
         self._deselect()
         if row == 0:
             self._page_lib.reload()
@@ -967,6 +971,50 @@ class ConfigWindow(QMainWindow):
             new = min(idx, len(cfg.get()["scenes"]) - 1)
             self._load_scenes(select=new)
             self.scene_changed.emit(new)
+
+    def _import_profile(self):
+        """Profil der Hersteller-Software (.SDProfile) als Seiten übernehmen."""
+        from PySide6.QtWidgets import QFileDialog
+        start = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Ajazz-Profil importieren", start if os.path.isdir(start) else os.path.expanduser("~"),
+            "Ajazz/Stream-Dock-Profil (*.SDProfile *.sdprofile)")
+        if not path:
+            return
+        try:
+            from sdprofile_import import import_sdprofile
+            pages, notes = import_sdprofile(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Import fehlgeschlagen", f"Das Profil konnte nicht gelesen werden:\n{e}")
+            return
+        if not pages:
+            QMessageBox.information(self, "Import", "Im Profil wurden keine Seiten gefunden.")
+            return
+        names = ", ".join(p["name"] for p in pages)
+        text = f"{len(pages)} Seite(n) gelesen: {names}."
+        if notes:
+            text += "\n\nNicht übernommen:\n• " + "\n• ".join(notes)
+        box = QMessageBox(self)
+        box.setWindowTitle("Ajazz-Profil importieren")
+        box.setText(text)
+        as_pages = box.addButton("Als Seiten anlegen", QMessageBox.ButtonRole.AcceptRole)
+        to_lib = box.addButton("Nur in die Bibliothek", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is as_pages:
+            scenes = cfg.get()["scenes"]
+            first = len(scenes)
+            for p in pages:
+                p.pop("id", None)
+                scenes.append(p)
+            cfg.save()
+            self._load_scenes(select=first)
+            self.scene_changed.emit(first)
+        elif box.clickedButton() is to_lib:
+            for p in pages:
+                cfg.save_page(copy.deepcopy(p))
+            self._page_lib.reload()
+            self._center.setCurrentIndex(1)
 
     def _on_page_applied(self, page_id: str, scene_index: int):
         self._load_scenes(select=scene_index)
