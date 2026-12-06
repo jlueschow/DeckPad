@@ -1,36 +1,53 @@
 # DeckPad
 
-A macOS menu-bar app for the **AJAZZ AKP03E** macro pad (and compatible Mirabox Stream Dock devices).  
-Configure buttons, knobs and navigation keys with shortcuts, app launchers, URLs and shell commands — all without touching a terminal.
+A macOS menu-bar app for the **AJAZZ AKP03E** and **AJAZZ AKP05** macro pads.
+Configure keys, knobs, navigation keys and the AKP05 touch strip with shortcuts, app launchers, URLs,
+shell commands, status displays and more — without touching a terminal. Light and dark appearance included.
 
 ---
 
 ## Screenshots
 
-**Konfigurationsfenster** — Szenen, Buttons und Knobs auf einen Blick:
+**Main window (light)** — pages on the left, the device with live preview in the middle, the editor for the
+selected key below it and the action catalog on the right. Keys can show live status from monitoring:
 
-![Config Window](docs/screenshots/01_config_window.png)
+![Main window, light](docs/screenshots/01_hauptfenster_hell.png)
 
-**Button-Editor** — Aktion, Icon und Label konfigurieren (mit Button-Bibliothek rechts):
+**Main window (dark)** — editing a toggle key with two states and two actions:
 
-![Button Editor](docs/screenshots/02_button_editor_v2.png)
+![Main window, dark](docs/screenshots/02_hauptfenster_dunkel.png)
 
-**Knob-Editor** — Dreh- und Drück-Aktion unabhängig konfigurieren:
+**AKP05 touch strip** — live values with history graphs (network, CPU and RAM, Claude usage limits):
 
-![Knob Editor](docs/screenshots/03_knob_editor.png)
+![Touch strip](docs/screenshots/03_touch_leiste.png)
+
+**Settings → Monitoring** — hosts and services DeckPad checks in the background:
+
+![Monitoring settings](docs/screenshots/04_einstellungen_ueberwachung.png)
+
+*All screenshots use demo data (`python3 take_screenshots.py`).*
 
 ---
 
 ## Features
 
-- **6 configurable buttons** per scene — assign shortcuts, launch apps, open URLs or run shell commands
-- **3 rotary knobs** — turn actions (volume, brightness, scroll, custom shortcuts) + press actions
-- **Multiple scenes** — switch between layouts with the hardware navigation keys (Prev / Home / Next)
-- **Button & page library** — built-in categories (media, system, productivity) + custom buttons you save yourself
-- **Menu-bar only** — no Dock icon, runs silently in the background
-- **Live event log** — real-time debug window showing every HID event → action trace
-- **Auto-reconnect** — detects plug/unplug and reconnects automatically
-- **macOS Launch Agent** — optional autostart at login
+- **Two devices** — AJAZZ AKP03E (6 keys, 3 knobs, 3 navigation keys) and AJAZZ AKP05 (10 keys, 4 knobs,
+  touch strip), detected automatically, each with its own pages
+- **Main window like a stream deck editor** — page list with drag & drop, live device preview, inline editor,
+  action catalog with search; changes go to the device immediately
+- **Light, dark or follow macOS**
+- **Key actions** — shortcuts, open app / URL, shell commands, multi-actions with delays, toggles with two
+  states, timer and stopwatch, mic mute, Home Assistant services, Dante routing presets and
+  "disconnect receivers" via the Dante Domain Manager API, page navigation
+- **Long press** — a second action per key
+- **Monitoring** — ping, HTTP, command with exit code, network throughput, Dante devices (DDM) and Home Assistant
+  states shown on keys (green / yellow / red) and touch strip zones, with notifications on failure
+- **Touch strip live values** — network down/up, CPU and RAM, Claude usage limits (5-hour and weekly, in
+  percent, via a Claude Code status line script in `tools/`), each with a history graph
+- **Pages per app** — a page can appear automatically while a given app is in front
+- **Import** of profiles from the AJAZZ / Stream Dock software (`.SDProfile`)
+- **Libraries** — page templates (e.g. "Systemmonitor") and your own saved keys
+- **Menu-bar only**, live event log, auto-reconnect, optional autostart at login
 
 ---
 
@@ -38,10 +55,10 @@ Configure buttons, knobs and navigation keys with shortcuts, app launchers, URLs
 
 | Device | VID | PID | Status |
 |--------|-----|-----|--------|
-| AJAZZ AKP03E | `0x1915` | `0xEEEE` | Fully supported |
-| Mirabox Stream Dock (same firmware) | `0x1915` | `0xEEEE` | Should work |
+| AJAZZ AKP03E | `0x0300` | `0x3002` | Fully supported |
+| AJAZZ AKP05 | `0x0300` | `0x3004` | Supported (keys, knobs, touch strip taps; the firmware does not report swipes) |
 
-The HID protocol was reverse-engineered from USB captures. Other Mirabox variants with different VID/PID may need small adjustments in `akp03e.py`.
+The HID protocol was reverse-engineered from USB captures. Device profiles live in `devices.py`.
 
 ---
 
@@ -62,7 +79,7 @@ pip install -r requirements-macos.txt   # pyobjc (AppKit, Quartz)
 ### Option A — Run from source
 
 ```bash
-git clone https://github.com/johannesluschow/DeckPad.git
+git clone https://github.com/jlueschow/DeckPad.git
 cd DeckPad
 python3 -m venv .venv
 source .venv/bin/activate
@@ -106,12 +123,13 @@ After launching, **DeckPad** appears in the macOS menu bar.
 | **Autostart** | Toggle launch-at-login |
 | **Beenden** | Quit DeckPad |
 
-### Configuration window
+### Main window
 
-- **Scenes** — add, rename, reorder or delete scenes using the toolbar on the left
-- **Buttons** — double-click any button tile to open the button editor; choose an action type, icon and label
-- **Knobs** — double-click a knob to set turn and press actions
-- **Library** — drag or click a library button to apply it instantly
+- **Pages** — add with `+`, drag to reorder, double-click to rename, right-click for more
+  (duplicate, show automatically for an app, save as template, delete)
+- **Keys, knobs, strip zones** — click to edit in the panel below the device, press **Übernehmen** (⌘↩) to apply
+- **Action catalog** — drag an entry onto a key or double-click it
+- **Settings** — gear icon or ⌘, (appearance, device, monitoring, Dante DDM, Home Assistant, plugins)
 
 ### Hardware navigation
 
@@ -123,31 +141,34 @@ You can override each nav button with any action from the button editor.
 ## Project Structure
 
 ```
-app_main.py          # Entry point (QApplication first, then all imports)
+app_main.py            # Entry point (QApplication first, then all imports)
 app/
-  menu_bar.py        # Menu-bar icon, context menu, signal routing
-  config_window.py   # Main configuration window
-  button_editor.py   # Button + knob editor dialogs
-  library_panel.py   # Reusable library panel widget
-  hid_thread.py      # HID polling (main-thread, IOKit-safe)
-  scene_widget.py    # Visual scene preview widget
-  log_window.py      # Real-time event log dialog
-  styles.py          # Global dark stylesheet
+  menu_bar.py          # Menu-bar icon, context menu, signal routing, automatic page switching
+  config_window.py     # Main window (pages, device preview, inspector, action catalog)
+  preferences.py       # Settings window
+  button_editor.py     # Key, knob and navigation key editors
+  action_widgets.py    # Editors for toggles, multi-actions, timers, Home Assistant, Dante
+  scene_widget.py      # Device preview
+  library_panel.py     # Page and key libraries
+  hid_thread.py        # HID polling (main thread, IOKit-safe), rendering, long press
+  log_window.py        # Real-time event log
+  styles.py            # Light and dark theme
 config/
-  config_manager.py  # Load/save config.json + button/page library
-data/
-  library/
-    buttons.json     # Built-in button library (bundled, read-only)
-    pages/           # User-saved page library (writable)
-assets/
-  DeckPad.icns       # App icon
-  icons/             # SF-Symbol-style PNG icons for library buttons
-akp03e.py            # HID protocol driver (AKP03E)
-actions.py           # Action executors (shortcuts, app launch, URL, shell)
-icons.py             # Icon rendering with Pillow
-log_sink.py          # Thread-safe log signal emitter
-autostart.py         # macOS Launch Agent helper
-DeckPad.spec         # PyInstaller build spec
+  config_manager.py    # Load/save config.json, page and key library
+data/library/          # Built-in key library and page templates
+tools/
+  claude_limits_statusline.py  # Claude Code status line that also feeds the usage limits
+akp03e.py, akp05.py    # HID drivers
+devices.py             # Device profiles
+actions.py             # Shortcuts, app launch, URL, shell, Dante routing
+monitoring.py          # Background checks (ping, HTTP, command, throughput, DDM, Home Assistant)
+runtime.py             # Stateful keys (toggle, timer, stopwatch, mic) and new actions
+livedata.py            # Touch strip live values and history
+icons.py               # Key and strip images (Pillow)
+sdprofile_import.py    # Import of AJAZZ / Stream Dock profiles
+plugins_loader.py      # Loader for private plugins (not part of this repository)
+keychain.py            # Secrets in the macOS keychain (Home Assistant token)
+DeckPad.spec           # PyInstaller build spec
 ```
 
 User data (config, custom library) is stored in:  
@@ -176,7 +197,7 @@ DeckPad will show a warning dialog on first launch if Accessibility access is mi
 
 ### HID access
 
-On macOS, HID devices are accessible without special entitlements as long as the VID/PID matches a non-protected usage page. The AKP03E uses usage page `0xFF00` (vendor-defined), which is always accessible.
+On macOS, HID devices are accessible without special entitlements as long as the VID/PID matches a non-protected usage page. Both devices use usage page `0xFFA0` (vendor-defined), which is always accessible.
 
 ---
 
@@ -185,6 +206,7 @@ On macOS, HID devices are accessible without special entitlements as long as the
 - **macOS only** — Windows support was prototyped but is not actively maintained  
 - The `.app` bundle is not notarized; macOS Gatekeeper will warn on first launch (right-click → Open to bypass)
 - App icons on buttons require an absolute path to a `.app` bundle
+- Dante actions require access to a Dante Domain Manager; radio domains are never changed
 
 ---
 

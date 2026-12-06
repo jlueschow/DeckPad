@@ -324,7 +324,7 @@ class PreferencesWindow(QDialog):
         return page
 
     _HINTS = {
-        "ping": "Hostname oder IP-Adresse, z. B. 172.17.113.10 oder nas.local",
+        "ping": "Hostname oder IP-Adresse, z. B. 192.168.1.10 oder nas.local",
         "http": "URL, z. B. http://ha.local:8123. Rot bei Fehlerantwort oder ohne Antwort.",
         "command": "Shell-Befehl. Erste Ausgabezeile = Wert, zweite = Unterzeile. "
                    "Exit-Code 0 grün, 1 gelb, sonst rot. Beispiel: ssh mac-studio.local 'tail -1 lauf.log'",
