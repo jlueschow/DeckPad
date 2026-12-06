@@ -254,11 +254,83 @@ def claude_limits() -> dict:
     return out
 
 
+# ── Verlauf der Kontingente über das ganze Fenster (5 h bzw. 7 Tage) ─────────
+_WINDOW = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
+_LIMIT_HIST_FILE = os.path.expanduser("~/Library/Application Support/DeckPad/claude_limits_history.json")
+_limit_hist = None      # {"five_hour": [[t, pct], ...], "seven_day": [...]}
+
+
+def _load_limit_hist() -> dict:
+    """Gespeicherter Verlauf plus ältere Werte aus der Zeitreihe der Desktop-App."""
+    global _limit_hist
+    if _limit_hist is not None:
+        return _limit_hist
+    hist = {"five_hour": [], "seven_day": []}
+    try:
+        with open(_LIMIT_HIST_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        for k in hist:
+            hist[k] = [[float(t), float(v)] for t, v in saved.get(k, [])]
+    except Exception:
+        pass
+    try:
+        with open(_DESKTOP_HISTORY, encoding="utf-8") as f:
+            samples = json.load(f).get("samples") or []
+        for smp in samples:
+            u = smp.get("u") or {}
+            t = smp.get("t", 0) / 1000
+            for k, fld in (("five_hour", "fh"), ("seven_day", "sd")):
+                if u.get(fld) is not None:
+                    hist[k].append([t, float(u[fld])])
+    except Exception:
+        pass
+    for k in hist:
+        hist[k] = sorted({round(t): [t, v] for t, v in hist[k]}.values())
+    _limit_hist = hist
+    return hist
+
+
+def _record_limit(key: str, pct: float, stand: float):
+    hist = _load_limit_hist()[key]
+    if hist and stand <= hist[-1][0] + 30:
+        return                                   # nichts Neues
+    hist.append([stand, pct])
+    cutoff = time.time() - 8 * 86400
+    hist[:] = [p for p in hist if p[0] >= cutoff]
+    try:
+        os.makedirs(os.path.dirname(_LIMIT_HIST_FILE), exist_ok=True)
+        tmp = _LIMIT_HIST_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_limit_hist, f)
+        os.replace(tmp, _LIMIT_HIST_FILE)
+    except OSError:
+        pass
+
+
+def limit_series(key: str, resets=None) -> list:
+    """
+    Verlauf über das ganze aktuelle Fenster für die Grafik:
+    [("now", x_jetzt), (x, Prozent), ...] mit x = 0 (Fensterbeginn) … 1 (Reset).
+    Am Fensterbeginn steht 0 %, weil das Kontingent dort neu beginnt.
+    """
+    span = _WINDOW[key]
+    now = time.time()
+    end = resets if resets else now
+    start = end - span
+    pts = [(t, v) for t, v in _load_limit_hist()[key] if start <= t <= now]
+    out = [("now", max(0.0, min(1.0, (now - start) / span))), (0.0, 0.0)]
+    for t, v in pts:
+        out.append(((t - start) / span, v))
+    return out
+
+
 def _limit_value(key: str, title: str):
     lim = claude_limits().get(key)
     if not lim:
         return title, "–", None, "keine aktuelle Angabe"
     pct, resets, stand = lim
+    _record_limit(key, pct, stand)
+    _history[f"series:{key}"] = limit_series(key, resets)
     if resets:
         r = datetime.fromtimestamp(resets)
         days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -291,19 +363,16 @@ def details(kind: str):
         return "CPU · RAM", f"{c:.0f} %", c / 100, f"RAM {r:.0f} %"
     if kind == "claude_5h":
         t = _limit_value("five_hour", "Claude 5 h")
-        if t[2] is not None:
-            _push(kind, t[2] * 100)
+        _history[kind] = _history.get("series:five_hour", [])
         return t
     if kind == "claude":
         t5 = _limit_value("five_hour", "Claude 5 h")
         tw = _limit_value("seven_day", "Woche")
-        if t5[2] is not None:
-            _push(kind, t5[2] * 100)
+        _history[kind] = _history.get("series:five_hour", [])
         return "Claude 5 h", t5[1], t5[2], f"Woche {tw[1]}"
     if kind == "claude_week":
         t = _limit_value("seven_day", "Claude Woche")
-        if t[2] is not None:
-            _push(kind, t[2] * 100)
+        _history[kind] = _history.get("series:seven_day", [])
         return t
     if kind.startswith("mon:"):
         import monitoring

@@ -467,6 +467,9 @@ def _draw_live_zone(img, draw, x0: int, zw: int, h: int, title: str, value: str,
     # Verlauf
     top, bottom = 62, h - 10
     left, right = x0 + pad, x0 + zw - pad
+    if hist and isinstance(hist[0], tuple) and hist[0][0] == "now":
+        _draw_window_series(draw, hist, left, right, top, bottom, color, frac)
+        return
     pts = [v for v in (hist or []) if v is not None]
     if len(pts) >= 2:
         percent = frac is not None
@@ -487,3 +490,30 @@ def _draw_live_zone(img, draw, x0: int, zw: int, h: int, title: str, value: str,
         fw = int((right - left) * max(0.0, min(1.0, frac)))
         if fw > 6:
             draw.rounded_rectangle([left, by, left + fw, by + 6], 3, fill=color)
+
+
+def _draw_window_series(draw, series, left, right, top, bottom, color, frac):
+    """
+    Verlauf über das ganze Kontingent-Fenster (x = Fensterbeginn … Reset, y = 0 … 100 %).
+    Messpunkte gerade verbunden (dazwischen gab es keine Messung), ab der letzten Messung
+    waagerecht bis „jetzt“, danach eine gestrichelte Grundlinie bis zum Reset.
+    """
+    x_now = series[0][1]
+    pts = sorted(p for p in series[1:] if isinstance(p, tuple))
+    if frac is not None and frac >= 0.9:
+        color = (255, 69, 58)
+    span = right - left
+    X = lambda x: left + span * max(0.0, min(1.0, x))
+    Y = lambda v: bottom - (bottom - top) * max(0.0, min(100.0, v)) / 100.0
+    coords = [(X(x), Y(v)) for x, v in pts]
+    if coords:
+        coords.append((X(x_now), coords[-1][1]))
+        fill = tuple(int(c * 0.22) for c in color)
+        draw.polygon([(coords[0][0], bottom)] + coords + [(coords[-1][0], bottom)], fill=fill)
+        draw.line(coords, fill=color, width=3)
+    # Rest des Fensters: gestrichelte Grundlinie, Marke für „jetzt“
+    x = X(x_now) + 4
+    while x < right:
+        draw.line([(x, bottom), (min(x + 4, right), bottom)], fill=(80, 80, 92), width=2)
+        x += 9
+    draw.line([(X(x_now), top - 2), (X(x_now), bottom)], fill=(110, 110, 124), width=1)
