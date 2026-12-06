@@ -333,7 +333,7 @@ class PreferencesWindow(QDialog):
         "ping": "Hostname oder IP-Adresse, z. B. 192.168.1.10 oder nas.local",
         "http": "URL, z. B. http://ha.local:8123. Rot bei Fehlerantwort oder ohne Antwort.",
         "command": "Shell-Befehl. Erste Ausgabezeile = Wert, zweite = Unterzeile. "
-                   "Exit-Code 0 grün, 1 gelb, sonst rot. Beispiel: ssh mac-studio.local 'tail -1 lauf.log'",
+                   "Exit-Code 0 grün, 1 gelb, 3 grau (aus, kein Alarm), sonst rot. Beispiel: ssh mac-studio.local 'tail -1 lauf.log'",
         "throughput": "Misst den Datendurchsatz der gewählten Netzwerkschnittstelle dieses Macs.",
         "ddm": "Optional der Name einer Domain, leer = alle. Zeigt „online/gesamt“; "
                "Zugang wie unter Dante DDM.",

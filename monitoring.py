@@ -160,7 +160,10 @@ def check_http(src: dict):
 
 
 def check_command(src: dict):
-    """Exit-Code 0 = in Ordnung, 1 = Warnung, sonst gestört. Erste Ausgabezeile wird angezeigt."""
+    """
+    Exit-Code 0 = in Ordnung, 1 = Warnung, 3 = neutral/aus (grau, kein Alarm), sonst gestört.
+    Erste Ausgabezeile = Wert, zweite = Unterzeile.
+    """
     cmd = (src.get("target") or "").strip()
     if not cmd:
         return UNKNOWN, "—", "kein Befehl", None
@@ -172,7 +175,7 @@ def check_command(src: dict):
     lines = [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
     value = lines[0] if lines else ("OK" if out.returncode == 0 else f"Fehler {out.returncode}")
     sub = lines[1] if len(lines) > 1 else f"Exit {out.returncode}"
-    state = OK if out.returncode == 0 else WARN if out.returncode == 1 else BAD
+    state = {0: OK, 1: WARN, 3: OFF}.get(out.returncode, BAD)
     return state, value[:24], sub[:24], None
 
 
