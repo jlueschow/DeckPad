@@ -316,3 +316,34 @@ class MonitorIconEditor(QWidget):
         if self.hide_value.isChecked():
             d["hide_value"] = True
         return d
+
+
+class MonitorCheckEditor(QWidget):
+    """Aktion „Überwachung jetzt prüfen“: ein Eintrag oder alle."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        form = QFormLayout(self)
+        form.setContentsMargins(0, 4, 0, 4)
+        self.source = QComboBox()
+        form.addRow("Eintrag:", self.source)
+        hint = QLabel("Prüft sofort, auch Einträge, die nur auf Knopfdruck laufen "
+                      "(Intervall „nur auf Knopfdruck“, z. B. ein Geschwindigkeitstest).")
+        hint.setObjectName("Hint")
+        hint.setWordWrap(True)
+        form.addRow("", hint)
+
+    def _fill(self):
+        import monitoring
+        self.source.clear()
+        self.source.addItem("Alle Einträge", "")
+        for s in monitoring.get().sources():
+            self.source.addItem(s.get("name") or s.get("target") or "?", s["id"])
+
+    def load(self, action: dict):
+        self._fill()
+        i = self.source.findData(action.get("source", ""))
+        self.source.setCurrentIndex(max(i, 0))
+
+    def data(self) -> dict:
+        return {"type": "monitor_check", "source": self.source.currentData() or ""}

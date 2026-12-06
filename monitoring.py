@@ -34,8 +34,28 @@ SOURCE_TYPES = [
 ]
 TYPE_NAMES = dict(SOURCE_TYPES)
 
-OK, WARN, BAD, UNKNOWN = "ok", "warn", "bad", "unknown"
-STATE_NAMES = {OK: "in Ordnung", WARN: "langsam", BAD: "gestört", UNKNOWN: "noch keine Messung"}
+OK, WARN, BAD, UNKNOWN, OFF = "ok", "warn", "bad", "unknown", "off"
+STATE_NAMES = {OK: "in Ordnung", WARN: "langsam", BAD: "gestört", UNKNOWN: "noch keine Messung",
+               OFF: "nicht im Netz"}
+
+
+def local_ipv4() -> list:
+    """IPv4-Adressen aller Schnittstellen (ohne Loopback)."""
+    import psutil
+    out = []
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family == 2 and not a.address.startswith("127."):
+                out.append(a.address)
+    return out
+
+
+def in_network(prefix: str, addrs: list = None) -> bool:
+    """Liegt eine eigene Adresse im Netz? prefix z. B. "172.17." (leer = immer)."""
+    prefix = (prefix or "").strip()
+    if not prefix:
+        return True
+    return any(a.startswith(prefix) for a in (addrs if addrs is not None else local_ipv4()))
 
 NOTIFY_COOLDOWN = 15 * 60   # Sekunden
 
@@ -45,6 +65,7 @@ def new_source(stype: str = "ping") -> dict:
         "id": uuid.uuid4().hex[:8], "name": "", "type": stype, "target": "",
         "interval": 10, "warn_ms": 20, "bad_ms": 100, "fails": 3,
         "notify": True, "iface": "en0", "direction": "down", "insecure": False,
+        "network": "", "timeout": 30,
     }
 
 
@@ -145,7 +166,7 @@ def check_command(src: dict):
         return UNKNOWN, "—", "kein Befehl", None
     try:
         out = subprocess.run(cmd, shell=True, capture_output=True, text=True,
-                             timeout=max(5, min(int(src.get("interval", 10)), 60)))
+                             timeout=max(5, int(src.get("timeout") or 30)))
     except subprocess.TimeoutExpired:
         return BAD, "Zeitüberschreitung", "", None
     lines = [l.strip() for l in (out.stdout or "").splitlines() if l.strip()]
@@ -251,6 +272,7 @@ class Monitor(QObject):
         self._queue: queue.Queue = queue.Queue()
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="Monitor")
         self._net_prev: dict = {}
+        self._forced: set = set()
         self._last_alert: dict = {}
         self._timer = QTimer(self)
         self._timer.setInterval(500)
@@ -272,12 +294,30 @@ class Monitor(QObject):
         return next((s for s in self.sources() if s.get("id") == sid), None)
 
     def result(self, sid: str) -> Result:
-        return self.results.setdefault(sid, Result())
+        if sid not in self.results:
+            r = Result()
+            src = self.source(sid)
+            if src and int(src.get("interval", 10)) <= 0:
+                r.value, r.sub = "Test", "drücken"
+            self.results[sid] = r
+        return self.results[sid]
 
     def check_now(self, sid: str = None):
+        """Prüfung sofort anstoßen (auch für Quellen, die nur auf Knopfdruck prüfen)."""
         for s in self.sources():
             if sid is None or s["id"] == sid:
                 self._last_start[s["id"]] = 0
+                self._forced.add(s["id"])
+
+    def _set_off(self, sid: str):
+        r = self.result(sid)
+        if r.state != OFF:
+            r.state = r.raw_state = OFF
+            r.fail_count = 0
+            r.since = time.time()
+            self.state_changed.emit(sid, OFF)
+        r.value, r.sub = "–", "nicht im Netz"
+        self.updated.emit(sid)
 
     def forget(self, sid: str):
         self.results.pop(sid, None)
@@ -285,16 +325,33 @@ class Monitor(QObject):
 
     def _tick(self):
         now = time.time()
+        addrs = None
         for src in self.sources():
             sid = src.get("id")
             if not sid or sid in self._running:
                 continue
-            interval = max(1, int(src.get("interval", 10)))
+            raw_interval = int(src.get("interval", 10))
+            manual = raw_interval <= 0                     # nur auf Knopfdruck
+            forced = sid in self._forced
+            if manual and not forced:
+                continue
+            interval = max(1, raw_interval)
             if src.get("type") == "throughput":
                 interval = min(interval, 2)
-            if now - self._last_start.get(sid, 0) < interval:
+            if not forced and now - self._last_start.get(sid, 0) < interval:
                 continue
+            self._forced.discard(sid)
             self._last_start[sid] = now
+            if src.get("network"):
+                if addrs is None:
+                    addrs = local_ipv4()
+                if not in_network(src["network"], addrs):
+                    self._set_off(sid)
+                    continue
+            if manual:
+                r = self.result(sid)
+                r.value, r.sub = "läuft …", ""
+                self.updated.emit(sid)
             if src.get("type") == "throughput":
                 self._apply(sid, src, self._throughput(src))   # psutil: schnell, Main-Thread
                 continue
@@ -395,6 +452,8 @@ class Monitor(QObject):
         rows = []
         for s in self.sources():
             r = self.result(s["id"])
+            if r.state == OFF:
+                continue
             rows.append((s.get("name") or s.get("target") or "?", r.value, r.state))
         return sorted(rows, key=lambda x: order.get(x[2], 9))
 

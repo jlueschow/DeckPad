@@ -264,7 +264,11 @@ class PreferencesWindow(QDialog):
         for k, n in monitoring.SOURCE_TYPES:
             self._mf_type.addItem(n, k)
         self._mf_target = QLineEdit()
-        self._mf_interval = QSpinBox(); self._mf_interval.setRange(1, 3600); self._mf_interval.setSuffix(" s")
+        self._mf_interval = QSpinBox(); self._mf_interval.setRange(0, 3600); self._mf_interval.setSuffix(" s")
+        self._mf_interval.setSpecialValueText("nur auf Knopfdruck")
+        self._mf_network = QLineEdit()
+        self._mf_network.setPlaceholderText("leer = immer prüfen, z. B. 172.17. oder 192.168.178.")
+        self._mf_timeout = QSpinBox(); self._mf_timeout.setRange(5, 300); self._mf_timeout.setSuffix(" s")
         thr = QHBoxLayout()
         self._mf_warn = QSpinBox(); self._mf_warn.setRange(1, 60000); self._mf_warn.setSuffix(" ms")
         self._mf_bad = QSpinBox(); self._mf_bad.setRange(1, 60000); self._mf_bad.setSuffix(" ms")
@@ -295,6 +299,8 @@ class PreferencesWindow(QDialog):
         f.addRow("Ziel:", self._mf_target)
         f.addRow("", self._mf_hint)
         f.addRow("Intervall:", self._mf_interval)
+        f.addRow("Nur im Netz:", self._mf_network)
+        f.addRow("Zeitlimit:", self._mf_timeout)
         f.addRow("Antwortzeit:", self._mf_thr_w)
         f.addRow("Rot erst nach:", self._mf_fails)
         f.addRow("Schnittstelle:", self._mf_iface)
@@ -310,9 +316,9 @@ class PreferencesWindow(QDialog):
         lay.addWidget(notify)
         lay.addStretch()
 
-        for w in (self._mf_name, self._mf_target):
+        for w in (self._mf_name, self._mf_target, self._mf_network):
             w.editingFinished.connect(self._mon_save_form)
-        for w in (self._mf_interval, self._mf_warn, self._mf_bad, self._mf_fails):
+        for w in (self._mf_interval, self._mf_warn, self._mf_bad, self._mf_fails, self._mf_timeout):
             w.valueChanged.connect(self._mon_save_form)
         for w in (self._mf_type, self._mf_dir):
             w.currentIndexChanged.connect(self._mon_save_form)
@@ -351,7 +357,8 @@ class PreferencesWindow(QDialog):
             self._mon_table.setItem(r, 1, QTableWidgetItem(tgt))
             self._mon_table.setItem(r, 2, QTableWidgetItem(monitoring.TYPE_NAMES.get(s.get("type"), "")))
             self._mon_table.setItem(r, 3, QTableWidgetItem(""))
-            self._mon_table.setItem(r, 4, QTableWidgetItem(f"{s.get('interval', 10)} s"))
+            iv = int(s.get("interval", 10))
+            self._mon_table.setItem(r, 4, QTableWidgetItem(f"{iv} s" if iv > 0 else "Knopfdruck"))
             self._mon_set_status(r, s["id"])
         self._mon_table.blockSignals(False)
         rows = [self._mon_table.item(r, 0).data(Qt.ItemDataRole.UserRole)
@@ -371,6 +378,8 @@ class PreferencesWindow(QDialog):
         sym = {"ok": "●", "warn": "●", "bad": "●"}.get(r.state, "○")
         item.setText(f"{sym}  {r.value}")
         col = {"ok": C["green"], "warn": C["peach"], "bad": C["red"]}.get(r.state, C["overlay1"])
+        if r.state == "off":
+            item.setText("○  nicht im Netz")
         item.setForeground(QColor(col))
 
     def _on_monitor_updated(self, sid: str):
@@ -398,6 +407,8 @@ class PreferencesWindow(QDialog):
         self._mf_type.setCurrentIndex(max(0, self._mf_type.findData(src.get("type", "ping"))))
         self._mf_target.setText(src.get("target", ""))
         self._mf_interval.setValue(int(src.get("interval", 10)))
+        self._mf_network.setText(src.get("network", ""))
+        self._mf_timeout.setValue(int(src.get("timeout") or 30))
         self._mf_warn.setValue(int(src.get("warn_ms", 20)))
         self._mf_bad.setValue(int(src.get("bad_ms", 100)))
         self._mf_fails.setValue(int(src.get("fails", 3)))
@@ -416,6 +427,8 @@ class PreferencesWindow(QDialog):
             self._mf_iface: stype == "throughput",
             self._mf_dir: stype == "throughput",
             self._mf_insecure: stype == "http",
+            self._mf_timeout: stype == "command",
+            self._mf_network: stype != "throughput",
         }
         for w, vis in show.items():
             f.setRowVisible(w, vis)
@@ -436,18 +449,20 @@ class PreferencesWindow(QDialog):
             "fails": self._mf_fails.value(), "iface": self._mf_iface.currentText().strip() or "en0",
             "direction": self._mf_dir.currentData(), "notify": self._mf_notify.isChecked(),
             "insecure": self._mf_insecure.isChecked(),
+            "network": self._mf_network.text().strip(), "timeout": self._mf_timeout.value(),
         })
         cfg.save()
         self._mon_sync_visibility(stype)
         monitoring.get().forget(src["id"])
-        monitoring.get().check_now(src["id"])
+        if int(src["interval"]) > 0:            # Knopfdruck-Einträge (z. B. Speedtest) nicht auslösen
+            monitoring.get().check_now(src["id"])
         row = self._mon_table.currentRow()
         if row >= 0:
             self._mon_table.item(row, 0).setText(src["name"] or "(ohne Name)")
             tgt = src["target"] if stype != "throughput" else src["iface"]
             self._mon_table.item(row, 1).setText(tgt)
             self._mon_table.item(row, 2).setText(monitoring.TYPE_NAMES.get(stype, ""))
-            self._mon_table.item(row, 4).setText(f"{src['interval']} s")
+            self._mon_table.item(row, 4).setText(f"{src['interval']} s" if src["interval"] > 0 else "Knopfdruck")
 
     def _mon_add(self, stype: str):
         import monitoring

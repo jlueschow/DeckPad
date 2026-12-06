@@ -43,6 +43,8 @@ CATALOG = [
     ("Überwachung", [
         ("Status-Anzeige", "Ping, Web-Dienst, Befehl, Durchsatz",
          {"icon": {"type": "monitor", "source": ""}, "action": None}),
+        ("Jetzt prüfen", "einen oder alle Einträge sofort",
+         {"label": "Alle prüfen", "action": {"type": "monitor_check", "source": ""}}),
     ]),
     ("Abläufe", [
         ("Mehrfach-Aktion", "Schritte mit Pausen", {"action": {"type": "multi", "steps": []}}),

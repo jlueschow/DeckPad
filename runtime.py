@@ -223,6 +223,11 @@ def run_extra(action: dict, run_action) -> bool:
     if atype == "mic_mute":
         toggle_mic()
         return True
+    if atype == "monitor_check":
+        import monitoring
+        monitoring.get().check_now(action.get("source") or None)
+        log(f"monitor ▶ prüfen: {action.get('source') or 'alle'}")
+        return True
     if atype == "delay":
         return True
     return False

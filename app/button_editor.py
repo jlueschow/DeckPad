@@ -40,11 +40,13 @@ ACTION_TYPES = [
     ("mic_mute",              "Mikrofon stumm/an"),
     ("ha_service",            "Home Assistant"),
     ("dante_clear",           "Dante: Empfänger trennen"),
+    ("monitor_check",         "Überwachung jetzt prüfen"),
     ("none",                  "Keine Aktion"),
 ]
 
 # Aktionstypen mit eigenem Editor aus app/action_widgets.py
-_NEW_ACTION_PAGES = ("toggle", "multi", "timer", "stopwatch", "mic_mute", "ha_service", "dante_clear")
+_NEW_ACTION_PAGES = ("toggle", "multi", "timer", "stopwatch", "mic_mute", "ha_service", "dante_clear",
+                     "monitor_check")
 
 ICON_TYPES = [
     ("text",         "Text-Label"),
@@ -456,12 +458,14 @@ class ButtonEditorDialog(QDialog):
         # Neue Aktionen: vor der Seite „Keine Aktion“ einfügen (Reihenfolge wie ACTION_TYPES)
         from app.action_widgets import (ToggleEditor, MultiEditor, TimerEditor, HAEditor,
                                         DanteClearEditor, InfoPage, MiniActionEditor,
-                                        MonitorIconEditor)
+                                        MonitorIconEditor, MonitorCheckEditor)
         self._toggle_ed = ToggleEditor()
         self._multi_ed = MultiEditor()
         self._timer_ed = TimerEditor()
         self._ha_ed = HAEditor()
         self._dclear_ed = DanteClearEditor()
+        self._mcheck_ed = MonitorCheckEditor()
+        self._mcheck_ed.load({})
         new_pages = {
             "toggle": self._toggle_ed, "multi": self._multi_ed, "timer": self._timer_ed,
             "stopwatch": InfoPage("Drücken startet, nochmal drücken hält an, ein dritter Druck "
@@ -469,6 +473,7 @@ class ButtonEditorDialog(QDialog):
             "mic_mute": InfoPage("Schaltet die Eingangslautstärke von macOS stumm und wieder an. "
                                  "Die Taste zeigt rot, solange das Mikrofon stumm ist."),
             "ha_service": self._ha_ed, "dante_clear": self._dclear_ed,
+            "monitor_check": self._mcheck_ed,
         }
         for key in _NEW_ACTION_PAGES:
             self._action_stack.insertWidget(self._action_stack.count() - 1, new_pages[key])
@@ -687,6 +692,8 @@ class ButtonEditorDialog(QDialog):
                 self._ha_ed.load(action)
             elif atype_new == "dante_clear":
                 self._dclear_ed.load(action)
+            elif atype_new == "monitor_check":
+                self._mcheck_ed.load(action)
             self._multi_ed.load(action if atype_new == "multi" else {})
             self._long_ed.set_action(self._data.get("long_action"))
             atype = action.get("type", "none") if action else "none"
@@ -1172,6 +1179,8 @@ class ButtonEditorDialog(QDialog):
             data["action"] = self._ha_ed.data()
         elif atype_key == "dante_clear":
             data["action"] = self._dclear_ed.data()
+        elif atype_key == "monitor_check":
+            data["action"] = self._mcheck_ed.data()
         else:
             data["action"] = None
 
