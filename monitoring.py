@@ -96,10 +96,24 @@ def check_ping(src: dict):
     return _by_latency(src, ms), _fmt_ms(ms), "Ping", ms
 
 
-def _http_get(url: str, headers: dict = None, insecure: bool = False, timeout: float = 5):
+def ssl_context(insecure: bool = False):
+    """
+    TLS-Kontext mit Stammzertifikaten aus certifi (das Python von python.org und das App-Bundle
+    bringen sonst keine mit). insecure=True nur für eigene Server mit selbst signiertem Zertifikat.
+    """
     import ssl
+    if insecure:
+        return ssl._create_unverified_context()
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+def _http_get(url: str, headers: dict = None, insecure: bool = False, timeout: float = 5):
     import urllib.request
-    ctx = ssl._create_unverified_context() if insecure else None
+    ctx = ssl_context(insecure)
     req = urllib.request.Request(url, headers=headers or {"User-Agent": "DeckPad"})
     t0 = time.perf_counter()
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:

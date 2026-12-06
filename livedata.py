@@ -189,22 +189,53 @@ def _net():
     return _net_prev["down"], _net_prev["up"]
 
 
+_limit_sources: list = []     # Plugins: fn() -> {"five_hour": (Prozent, resets_at, Stand), ...}
+
+
+def register_limits_source(fn):
+    if fn not in _limit_sources:
+        _limit_sources.append(fn)
+
+
+def unregister_limits_source(fn):
+    if fn in _limit_sources:
+        _limit_sources.remove(fn)
+
+
 def claude_limits() -> dict:
     """
     {"five_hour": (Prozent, resets_at|None, Stand-Zeit), "seven_day": (...)} — nur gültige Fenster.
-    Abgelaufene Fenster (resets_at vorbei) werden weggelassen, weil ihr Wert nichts mehr aussagt.
+    Je Fenster gewinnt die frischeste Quelle: Plugins, Ablage der Claude-Code-Statuszeile,
+    zuletzt die Zeitreihe der Claude-Desktop-App. Abgelaufene Fenster werden weggelassen.
     """
     now = time.time()
-    out = {}
+    cands = []
+    for fn in list(_limit_sources):
+        try:
+            cands.append(fn() or {})
+        except Exception:
+            pass
     try:
         with open(_LIMITS_CACHE, encoding="utf-8") as f:
             d = json.load(f)
+        c = {}
         for key in ("five_hour", "seven_day"):
             w = d.get(key)
-            if w and (not w.get("resets_at") or w["resets_at"] > now):
-                out[key] = (float(w["used_percentage"]), w.get("resets_at"), d.get("updated", now))
+            if w:
+                c[key] = (float(w["used_percentage"]), w.get("resets_at"), d.get("updated", now))
+        cands.append(c)
     except Exception:
         pass
+    out = {}
+    for c in cands:
+        for key, val in c.items():
+            if key not in ("five_hour", "seven_day") or not val:
+                continue
+            pct, resets, stand = val
+            if resets and resets <= now:
+                continue
+            if key not in out or stand > out[key][2]:
+                out[key] = (float(pct), resets, stand)
     if len(out) == 2:
         return out
     try:   # Rückfall: Desktop-App

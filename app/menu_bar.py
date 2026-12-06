@@ -94,6 +94,12 @@ class MenuBarApp(QObject):
         self._monitor.alert.connect(self._notify)
         self._monitor.state_changed.connect(lambda *_: self._rebuild_menu())
         self._monitor.start()
+        # Private Plugins (nur eingeschaltete werden gestartet)
+        try:
+            import plugins_loader
+            plugins_loader.start_enabled()
+        except Exception as e:
+            log(f"plugin ✗ Laden: {e}")
         runtime.on_timer_done(lambda label: self._notify(f"{label} abgelaufen", "DeckPad-Timer"))
 
         # Automatischer Seitenwechsel nach aktiver App

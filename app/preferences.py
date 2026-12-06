@@ -60,7 +60,7 @@ class PreferencesWindow(QDialog):
     brightness_changed  = Signal(int)
     device_mode_changed = Signal(str)
 
-    PAGES = ["Allgemein", "Gerät", "Überwachung", "Dante DDM", "Home Assistant", "Info"]
+    PAGES = ["Allgemein", "Gerät", "Überwachung", "Dante DDM", "Home Assistant", "Plugins", "Info"]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,6 +88,7 @@ class PreferencesWindow(QDialog):
         self._stack.addWidget(self._monitor_page())
         self._stack.addWidget(self._dante_page())
         self._stack.addWidget(self._ha_page())
+        self._stack.addWidget(self._plugins_page())
         self._stack.addWidget(self._info_page())
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
         self._nav.setCurrentRow(0)
@@ -614,6 +615,41 @@ class PreferencesWindow(QDialog):
             except Exception as e:
                 self._bridge.done.emit("ha", False, f"Fehler: {str(e)[:80]}")
         threading.Thread(target=work, daemon=True).start()
+
+    # ── Plugins ────────────────────────────────────────────────────────────────
+
+    def _plugins_page(self):
+        import plugins_loader
+        page, lay = _page("Plugins",
+                          "Private Erweiterungen aus dem Ordner „plugins“ in den DeckPad-Nutzerdaten. "
+                          "Sie sind nicht Teil des öffentlichen Quellcodes und standardmäßig aus.")
+        items = plugins_loader.plugins()
+        if not items:
+            empty = QLabel("Keine Plugins gefunden.")
+            empty.setObjectName("Hint")
+            lay.addWidget(empty)
+        for pid, name, desc, path, on in items:
+            grp = QGroupBox(name)
+            gl = QVBoxLayout(grp)
+            gl.setContentsMargins(16, 16, 16, 16)
+            cb = QCheckBox("Eingeschaltet")
+            cb.setChecked(on)
+            cb.toggled.connect(lambda checked, p=pid: plugins_loader.set_enabled(p, checked))
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            f = QLabel(path)
+            f.setObjectName("Hint")
+            f.setWordWrap(True)
+            gl.addWidget(cb)
+            gl.addWidget(d)
+            gl.addWidget(f)
+            lay.addWidget(grp)
+        folder = QLabel("Ordner: " + plugins_loader.plugin_dirs()[0])
+        folder.setObjectName("Hint")
+        folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(folder)
+        lay.addStretch()
+        return page
 
     # ── Info ───────────────────────────────────────────────────────────────────
 

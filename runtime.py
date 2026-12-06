@@ -263,8 +263,8 @@ def _ha_call(action: dict):
     if action.get("entity_id"):
         body["entity_id"] = action["entity_id"].strip()
     try:
-        import ssl
-        ctx = ssl._create_unverified_context() if ha.get("insecure") else None
+        from monitoring import ssl_context
+        ctx = ssl_context(bool(ha.get("insecure")))
         req = urllib.request.Request(
             f"{url.rstrip('/')}/api/services/{domain}/{name}", data=json.dumps(body).encode(),
             method="POST", headers={"Authorization": f"Bearer {token}",
