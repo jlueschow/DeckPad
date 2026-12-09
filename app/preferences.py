@@ -185,7 +185,7 @@ class PreferencesWindow(QDialog):
         row = QHBoxLayout()
         self._bright = QSlider(Qt.Orientation.Horizontal)
         self._bright.setRange(0, 100)
-        self._bright.setValue(cfg.get().get("brightness", 80))
+        self._bright.setValue(cfg.dev().get("brightness", 80))
         self._bright_lbl = QLabel(f"{self._bright.value()} %")
         self._bright_lbl.setFixedWidth(48)
         self._bright.valueChanged.connect(self._on_brightness)
@@ -204,7 +204,7 @@ class PreferencesWindow(QDialog):
     def on_device_changed(self, profile_id: str):
         self._dev_name_lbl.setText(devices.get(profile_id).name)
         self._bright.blockSignals(True)
-        self._bright.setValue(cfg.get().get("brightness", 80))
+        self._bright.setValue(cfg.dev().get("brightness", 80))
         self._bright_lbl.setText(f"{self._bright.value()} %")
         self._bright.blockSignals(False)
 
@@ -480,7 +480,7 @@ class PreferencesWindow(QDialog):
         src = monitoring.get().source(sid or "")
         if not src:
             return
-        used = [sc.get("name") for sc in cfg.get().get("scenes", [])
+        used = [sc.get("name") for sc in cfg.dev().get("scenes", [])
                 if any((b.get("icon") or {}).get("source") == sid for b in sc.get("buttons", []))
                 or any(z.get("live") == f"mon:{sid}" for z in sc.get("strip", []))]
         msg = f"Eintrag „{src.get('name') or src.get('target')}“ entfernen?"

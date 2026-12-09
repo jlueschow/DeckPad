@@ -347,7 +347,7 @@ class PageLibraryPanel(QWidget):
         if not self._current_page:
             return
 
-        config      = cfg.get()
+        config      = cfg.dev()
         scene_index = len(config.get("scenes", []))   # neuer Index = bisherige Anzahl
 
         # Neue Szene aus Vorlage aufbauen

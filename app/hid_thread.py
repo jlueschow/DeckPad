@@ -52,6 +52,7 @@ class HIDThread(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._device  = None            # Treiber des verbundenen Modells
+        self._key     = None            # Schlüssel des Geräts in config["devices"]
         self._profile = devices.active()
         self._running = False
         self._connected = False
@@ -159,20 +160,22 @@ class HIDThread(QObject):
         if was_connected:
             self.disconnected.emit()
         if mode != devices.MODE_AUTO:
-            self._activate_profile(devices.get(mode))
+            # Offline-Bearbeitung: bekanntes Gerät des Modells, sonst neuer Eintrag für das Modell
+            key = cfg.find_device(mode) or cfg.claim_device(cfg._placeholder(mode), mode)
+            self._activate_device(key)
         if self._running:
             QTimer.singleShot(0, self._try_connect)
 
-    def _activate_profile(self, profile: devices.DeviceProfile):
-        """Stellt Konfiguration und Layout auf das Modell um (falls nötig)."""
-        changed = profile.id != cfg.get().get("device")
-        if changed:
-            cfg.set_device(profile.id)
-        self._profile = profile
-        self._config = cfg.get()
+    def _activate_device(self, key: str):
+        """Bedient ab jetzt das Gerät `key` und macht es zum bearbeiteten Gerät der Oberfläche."""
+        changed = key != cfg.edit_key() or key != self._key
+        cfg.set_edit_device(key)
+        self._key = key
+        self._profile = cfg.profile(key)
+        self._config = cfg.dev(key)
         self._current_scene = self._config.get("active_scene", 0)
         if changed:
-            self.device_changed.emit(profile.id)
+            self.device_changed.emit(self._profile.id)
 
     def set_brightness_now(self, value: int):
         """Helligkeit sofort setzen (Main-Thread, HID-Write)."""
@@ -188,26 +191,27 @@ class HIDThread(QObject):
         if not self._running:
             return
         try:
-            self._config = cfg.get()
-            mode = self._config.get("device_mode", devices.MODE_AUTO)
-            if mode == devices.MODE_AUTO:
-                # Zuletzt benutztes Modell zuerst prüfen
-                last = devices.get(self._config.get("device", devices.DEFAULT_ID))
-                candidates = [last] + [p for p in devices.PROFILES.values() if p is not last]
-            else:
-                candidates = [devices.get(mode)]
-            profile = devices.detect(candidates)
-            if profile is None:
-                names = " / ".join(p.name for p in candidates)
+            mode = cfg.get().get("device_mode", devices.MODE_AUTO)
+            found = devices.detect_all()
+            if mode != devices.MODE_AUTO:
+                found = [d for d in found if d.profile.id == mode]
+            if not found:
+                names = " / ".join(p.name for p in devices.PROFILES.values()) \
+                    if mode == devices.MODE_AUTO else devices.get(mode).name
                 raise RuntimeError(f"{names} nicht gefunden")
-            self._activate_profile(profile)
+            # Zuletzt bearbeitetes Gerät zuerst, dann eins vom gleichen Modell
+            edit = cfg.edit_key()
+            pick = next((d for d in found if d.key == edit), None) \
+                or next((d for d in found if d.profile.id == cfg.profile(edit).id), found[0])
+            self._activate_device(cfg.claim_device(pick.key, pick.profile.id))
+            profile = pick.profile
             self._close_device()
             self._device = profile.make_driver()
             # ── HIDAPI-Connect auf Main-Thread (IOKit-safe!) ──
             brightness = self._config.get("brightness", 80)
             if hasattr(self._device, "_brightness"):
                 self._device._brightness = brightness
-            self._device.connect()
+            self._device.connect(pick.path)
             brightness = self._config.get("brightness", 80)
             self._device.set_brightness(brightness)
             self._connected = True
@@ -480,8 +484,8 @@ class HIDThread(QObject):
         Startet einen daemon-Thread, der Icons mit Pillow rendert (kein IOKit!).
         Das Ergebnis wird in _render_queue gelegt; _tick() führt den Upload durch.
         """
-        cfg.set_active_scene(scene_index)
-        self._config = cfg.get()
+        cfg.set_active_scene(scene_index, self._key)
+        self._config = cfg.dev(self._key)
         scenes = self._config.get("scenes", [])
         if scene_index >= len(scenes):
             return

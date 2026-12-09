@@ -648,7 +648,7 @@ class ConfigWindow(QMainWindow):
     # ── Seiten laden / wählen ──────────────────────────────────────────────────
 
     def _load_scenes(self, select: int = -1):
-        config = cfg.get()
+        config = cfg.dev()
         scenes = config.get("scenes", [])
         prof = devices.active()
         self._inspector.clear()
@@ -694,7 +694,7 @@ class ConfigWindow(QMainWindow):
         cur = self._pages.currentRow()
         self._pages.blockSignals(True)
         self._pages.clear()
-        for i, sc in enumerate(cfg.get().get("scenes", [])):
+        for i, sc in enumerate(cfg.dev().get("scenes", [])):
             name = sc.get("name", f"Seite {i + 1}")
             auto = (sc.get("auto_app") or "").strip()
             it = QListWidgetItem(_page_thumb(sc, prof), f"{name}\nbei {auto}" if auto else name)
@@ -711,7 +711,7 @@ class ConfigWindow(QMainWindow):
         if not (0 <= idx < self._scene_stack.count()):
             return
         self._scene_stack.setCurrentIndex(idx)
-        sc = cfg.get()["scenes"][idx]
+        sc = cfg.dev()["scenes"][idx]
         self._page_title.setText(sc.get("name", ""))
         auto = (sc.get("auto_app") or "").strip()
         self._auto_chip.setText(f"Automatisch bei {auto}" if auto else "Automatisch bei App …")
@@ -785,7 +785,7 @@ class ConfigWindow(QMainWindow):
 
     def _on_applied(self, kind: str, index, data: dict):
         si = self._current()
-        scene = cfg.get()["scenes"][si]
+        scene = cfg.dev()["scenes"][si]
         if kind == "button":
             self._replace(scene["buttons"], "index", index, data)
         elif kind == "knob":
@@ -808,7 +808,7 @@ class ConfigWindow(QMainWindow):
         items.append(data)
 
     def _after_change(self, si: int):
-        self._scene_widgets[si].refresh_scene(cfg.get()["scenes"][si])
+        self._scene_widgets[si].refresh_scene(cfg.dev()["scenes"][si])
         self._refresh_page_list()
         self.scene_changed.emit(si)      # sofort aufs Gerät
 
@@ -822,7 +822,7 @@ class ConfigWindow(QMainWindow):
         if self._selected and self._selected[0] == "button":
             idx = self._selected[1]
         else:
-            free = next((b for b in cfg.get()["scenes"][si]["buttons"]
+            free = next((b for b in cfg.dev()["scenes"][si]["buttons"]
                          if not b.get("label") and not b.get("action")), None)
             if free is None:
                 QMessageBox.information(self, "Keine freie Taste",
@@ -832,7 +832,7 @@ class ConfigWindow(QMainWindow):
         self._apply_template(si, idx, tpl)
 
     def _apply_template(self, si: int, idx: int, tpl: dict):
-        scene = cfg.get()["scenes"][si]
+        scene = cfg.dev()["scenes"][si]
         btn = next((b for b in scene["buttons"] if b["index"] == idx), None)
         if btn is None:
             return
@@ -854,7 +854,7 @@ class ConfigWindow(QMainWindow):
         self._select("button", idx, btn, si)
 
     def _swap(self, si: int, kind: str, a: int, b: int):
-        items = cfg.get()["scenes"][si][kind]
+        items = cfg.dev()["scenes"][si][kind]
         ia = next((x for x in items if x["index"] == a), None)
         ib = next((x for x in items if x["index"] == b), None)
         if ia is None or ib is None:
@@ -878,14 +878,14 @@ class ConfigWindow(QMainWindow):
     # ── Seiten verwalten ───────────────────────────────────────────────────────
 
     def _add_scene(self):
-        n = len(cfg.get().get("scenes", [])) + 1
+        n = len(cfg.dev().get("scenes", [])) + 1
         idx = cfg.add_scene(f"Seite {n}")
         self._load_scenes(select=idx)
         self.scene_changed.emit(idx)
         self._rename_scene()
 
     def _duplicate_scene(self, idx: int):
-        scenes = cfg.get()["scenes"]
+        scenes = cfg.dev()["scenes"]
         new = copy.deepcopy(scenes[idx])
         new["name"] = f"{new.get('name', 'Seite')} Kopie"
         new.pop("auto_app", None)
@@ -895,7 +895,7 @@ class ConfigWindow(QMainWindow):
 
     def _rename_scene(self):
         si = self._current()
-        scenes = cfg.get().get("scenes", [])
+        scenes = cfg.dev().get("scenes", [])
         if not (0 <= si < len(scenes)):
             return
         name, ok = QInputDialog.getText(self, "Seite umbenennen", "Name:",
@@ -921,7 +921,7 @@ class ConfigWindow(QMainWindow):
 
     def _set_auto_app(self):
         si = self._current()
-        scenes = cfg.get().get("scenes", [])
+        scenes = cfg.dev().get("scenes", [])
         if not (0 <= si < len(scenes)):
             return
         current = scenes[si].get("auto_app", "")
@@ -945,7 +945,7 @@ class ConfigWindow(QMainWindow):
         self._show_scene(si)
 
     def _save_scene_to_library(self, idx: int):
-        scene = cfg.get()["scenes"][idx]
+        scene = cfg.dev()["scenes"][idx]
         name, ok = QInputDialog.getText(self, "In Bibliothek speichern", "Name der Vorlage:",
                                         text=scene.get("name", ""))
         if not ok or not name.strip():
@@ -958,7 +958,7 @@ class ConfigWindow(QMainWindow):
         self._page_lib.reload()
 
     def _delete_scene(self, idx: int):
-        scenes = cfg.get().get("scenes", [])
+        scenes = cfg.dev().get("scenes", [])
         if len(scenes) <= 1:
             QMessageBox.information(self, "Hinweis", "Die letzte Seite kann nicht gelöscht werden.")
             return
@@ -970,7 +970,7 @@ class ConfigWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
             cfg.delete_scene(idx)
-            new = min(idx, len(cfg.get()["scenes"]) - 1)
+            new = min(idx, len(cfg.dev()["scenes"]) - 1)
             self._load_scenes(select=new)
             self.scene_changed.emit(new)
 
@@ -1004,7 +1004,7 @@ class ConfigWindow(QMainWindow):
         box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is as_pages:
-            scenes = cfg.get()["scenes"]
+            scenes = cfg.dev()["scenes"]
             first = len(scenes)
             for p in pages:
                 p.pop("id", None)
@@ -1041,7 +1041,7 @@ class ConfigWindow(QMainWindow):
         prof = devices.active()
         mode = cfg.get().get("device_mode", devices.MODE_AUTO)
         state = "verbunden" if self._connected else "nicht verbunden"
-        txt = f"{prof.name}: {state}\nHelligkeit {cfg.get().get('brightness', 80)} %"
+        txt = f"{prof.name}: {state}\nHelligkeit {cfg.dev().get('brightness', 80)} %"
         if mode != devices.MODE_AUTO:
             txt += "  ·  Modell fest gewählt"
         self._footer.setText(txt)

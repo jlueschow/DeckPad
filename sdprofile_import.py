@@ -166,7 +166,7 @@ def import_sdprofile(path: str, profile=None, data_dir: str = None):
 
         for pname, actions, folder, tag in sources:
             buttons, knobs = _convert_actions(actions, folder, out_dir, tag, profile, notes)
-            scene = cfg._empty_scene(0, pname)
+            scene = cfg._empty_scene(0, pname, profile)
             for b in scene["buttons"]:
                 if b["index"] in buttons:
                     b.update(buttons[b["index"]])

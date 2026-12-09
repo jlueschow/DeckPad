@@ -136,7 +136,7 @@ class MenuBarApp(QObject):
             return
 
         menu   = QMenu()
-        config = cfg.get()
+        config = cfg.dev()
         scenes = config.get("scenes", [])
         active = config.get("active_scene", 0)
 
@@ -286,7 +286,7 @@ class MenuBarApp(QObject):
     @Slot(int)
     def _on_button_action(self, btn_index: int):
         """Main-Thread-Slot — sicher für Quartz/AppKit."""
-        config  = cfg.get()
+        config  = cfg.dev()
         si      = config.get("active_scene", 0)
         scenes  = config.get("scenes", [])
         if si >= len(scenes):
@@ -305,7 +305,7 @@ class MenuBarApp(QObject):
 
     @Slot(int)
     def _on_button_long(self, btn_index: int):
-        config = cfg.get()
+        config = cfg.dev()
         si = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -346,7 +346,7 @@ class MenuBarApp(QObject):
         if not name or name == self._front_app or name == "DeckPad":
             return
         self._front_app = name
-        config = cfg.get()
+        config = cfg.dev()
         scenes = config.get("scenes", [])
         active = config.get("active_scene", 0)
         low = name.lower()
@@ -371,7 +371,7 @@ class MenuBarApp(QObject):
     @Slot(int, int)
     def _on_knob_action(self, knob_index: int, direction: int):
         """Main-Thread-Slot — sicher für Quartz/AppKit."""
-        config = cfg.get()
+        config = cfg.dev()
         si     = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -385,7 +385,7 @@ class MenuBarApp(QObject):
     def _on_knob_press_action(self, knob_index: int):
         """Main-Thread-Slot für Knob-Druck — sicher für Quartz/AppKit."""
         log(f"knob ▶ press  index={knob_index}")
-        config = cfg.get()
+        config = cfg.dev()
         si     = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -425,7 +425,7 @@ class MenuBarApp(QObject):
     @Slot(int)
     def _on_strip_action(self, zone: int):
         """Tipp auf die Touch-Leiste (Main-Thread)."""
-        config = cfg.get()
+        config = cfg.dev()
         scenes = config.get("scenes", [])
         si = config.get("active_scene", 0)
         if si >= len(scenes):

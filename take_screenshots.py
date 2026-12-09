@@ -52,8 +52,9 @@ def _mon(i, sid, label=""):
 
 def build_demo_config():
     cfg.load()
-    cfg.set_device("akp05")
+    cfg.set_edit_device(cfg.find_device("akp05") or cfg.claim_device(cfg._placeholder("akp05"), "akp05"))
     c = cfg.get()
+    d = cfg.dev()
     c["device_mode"] = "akp05"
     c["theme"] = "light"
     sources = [
@@ -80,14 +81,14 @@ def build_demo_config():
                 ("Scrollen", {"type": "scroll", "axis": "vertical", "speed": 3}),
                 ("Seiten", {"type": "scene_scroll"})]):
             k["label"], k["action"] = label, action
-        cfg._fit_scene(sc)
+        cfg._fit_scene(sc, cfg.profile())
         return sc
 
     def zones(*kinds):
         return [{"id": f"strip_{i}", "index": i, "label": "", "live": k, "action": None}
                 for i, k in enumerate(kinds, 1)]
 
-    c["scenes"] = [
+    d["scenes"] = [
         scene("Start", [_btn(1, "Kopieren", {"type": "shortcut", "keys": "cmd+c"}),
                         _btn(2, "Einfügen", {"type": "shortcut", "keys": "cmd+v"}),
                         _btn(3, "Sperren", {"type": "shortcut", "keys": "ctrl+cmd+q"}),
@@ -113,7 +114,7 @@ def build_demo_config():
                               _btn(2, "Stoppuhr", {"type": "stopwatch"})], auto="Microsoft Teams"),
         scene("Systemmonitor", [], zones("net_down", "net_up", "cpu_ram", "claude")),
     ]
-    c["active_scene"] = 1
+    d["active_scene"] = 1
     return c
 
 
@@ -194,7 +195,7 @@ def run():
     w._live_timer.stop()            # Demowerte nicht überschreiben lassen
 
     def btn(si, idx):
-        return next(b for b in cfg.get()["scenes"][si]["buttons"] if b["index"] == idx)
+        return next(b for b in cfg.dev()["scenes"][si]["buttons"] if b["index"] == idx)
 
     def shot1():
         w._select("button", 4, btn(1, 4), 1)
