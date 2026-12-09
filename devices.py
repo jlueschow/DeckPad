@@ -102,3 +102,53 @@ def detect(candidates: Optional[list[DeviceProfile]] = None,
         except Exception:
             continue
     return None
+
+
+# Vendor-Schnittstelle der AJAZZ-Geräte; jedes Gerät meldet daneben weitere HID-Schnittstellen.
+HID_USAGE_PAGE = 0xFFA0
+
+
+@dataclass(frozen=True)
+class DetectedDevice:
+    profile: DeviceProfile
+    serial:  str     # vom Gerät gemeldet, kann leer sein
+    path:    bytes   # HID-Pfad für connect(); ändert sich bei jedem Einstecken
+    key:     str     # stabiler Schlüssel für die Konfiguration
+
+
+def detect_all(enumerate_fn: Optional[Callable] = None) -> list[DetectedDevice]:
+    """
+    Alle angeschlossenen Geräte aller bekannten Modelle.
+
+    Schlüssel ist die Seriennummer. Fehlt sie oder melden mehrere Geräte dieselbe,
+    bekommen diese Geräte "<modell>#<n>" in Erkennungsreihenfolge; diese Zuordnung
+    ist dann nur stabil, solange die Geräte gleich eingesteckt bleiben.
+    """
+    if enumerate_fn is None:
+        import hid
+        enumerate_fn = hid.enumerate
+    found: list[tuple[DeviceProfile, str, bytes]] = []
+    for p in PROFILES.values():
+        try:
+            entries = enumerate_fn(p.vendor_id, p.product_id)
+        except Exception:
+            continue
+        seen = set()
+        for d in entries:
+            if d.get("usage_page") != HID_USAGE_PAGE or d["path"] in seen:
+                continue
+            seen.add(d["path"])
+            found.append((p, (d.get("serial_number") or "").strip(), d["path"]))
+
+    serial_count: dict[str, int] = {}
+    for _, serial, _ in found:
+        serial_count[serial] = serial_count.get(serial, 0) + 1
+    result, fallback_no = [], {}
+    for p, serial, path in found:
+        if serial and serial_count[serial] == 1:
+            key = serial
+        else:
+            fallback_no[p.id] = fallback_no.get(p.id, 0) + 1
+            key = f"{p.id}#{fallback_no[p.id]}"
+        result.append(DetectedDevice(p, serial, path, key))
+    return result

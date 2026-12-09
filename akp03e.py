@@ -87,14 +87,13 @@ class AKP03E:
         self._dev = None
         self._handlers: dict[EventType, list[Callable]] = {}
 
-    def connect(self):
-        path = None
-        seen = set()
-        for d in hid.enumerate(VENDOR_ID, PRODUCT_ID):
-            if d["usage_page"] == USAGE_PAGE and d["path"] not in seen:
-                path = d["path"]
-                seen.add(path)
-                break
+    def connect(self, path: Optional[bytes] = None):
+        """Öffnet das Gerät unter `path` (aus devices.detect_all) oder sonst das erste gefundene."""
+        if path is None:
+            for d in hid.enumerate(VENDOR_ID, PRODUCT_ID):
+                if d["usage_page"] == USAGE_PAGE:
+                    path = d["path"]
+                    break
         if not path:
             raise RuntimeError("AKP03E nicht gefunden")
         self._dev = hid.device()

@@ -82,12 +82,13 @@ class AKP05:
 
     # ── Verbindung ─────────────────────────────────────────────────────────────
 
-    def connect(self):
-        path = None
-        for d in hid.enumerate(VENDOR_ID, PRODUCT_ID):
-            if d["usage_page"] == USAGE_PAGE:
-                path = d["path"]
-                break
+    def connect(self, path: Optional[bytes] = None):
+        """Öffnet das Gerät unter `path` (aus devices.detect_all) oder sonst das erste gefundene."""
+        if path is None:
+            for d in hid.enumerate(VENDOR_ID, PRODUCT_ID):
+                if d["usage_page"] == USAGE_PAGE:
+                    path = d["path"]
+                    break
         if not path:
             raise RuntimeError("AKP05 nicht gefunden")
         self._dev = hid.device()
