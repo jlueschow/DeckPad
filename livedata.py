@@ -190,16 +190,31 @@ def _net():
 
 
 _limit_sources: list = []     # Plugins: fn() -> {"five_hour": (Prozent, resets_at, Stand), ...}
+_limit_refresh: dict = {}     # Quelle -> refresh() für „jetzt abfragen“ (Tipp auf die Anzeige)
+_limits_problem = None        # Kurzer Hinweis einer Quelle, z. B. „Anmeldung nötig“
 
 
-def register_limits_source(fn):
+def register_limits_source(fn, refresh=None):
+    """fn() darf neben den Fenstern auch "problem": "kurzer Text" liefern (z. B. Login abgelaufen)."""
     if fn not in _limit_sources:
         _limit_sources.append(fn)
+    if refresh:
+        _limit_refresh[fn] = refresh
 
 
 def unregister_limits_source(fn):
     if fn in _limit_sources:
         _limit_sources.remove(fn)
+    _limit_refresh.pop(fn, None)
+
+
+def refresh_limits():
+    """Quellen sofort abfragen lassen (läuft im Hintergrund der Quelle, blockiert nicht)."""
+    for fn in list(_limit_refresh.values()):
+        try:
+            fn()
+        except Exception:
+            pass
 
 
 def claude_limits() -> dict:
@@ -208,13 +223,18 @@ def claude_limits() -> dict:
     Je Fenster gewinnt die frischeste Quelle: Plugins, Ablage der Claude-Code-Statuszeile,
     zuletzt die Zeitreihe der Claude-Desktop-App. Abgelaufene Fenster werden weggelassen.
     """
+    global _limits_problem
     now = time.time()
     cands = []
+    problem = None
     for fn in list(_limit_sources):
         try:
-            cands.append(fn() or {})
+            c = dict(fn() or {})
         except Exception:
-            pass
+            continue
+        problem = problem or c.pop("problem", None)
+        cands.append(c)
+    _limits_problem = problem
     try:
         with open(_LIMITS_CACHE, encoding="utf-8") as f:
             d = json.load(f)
@@ -327,7 +347,7 @@ def limit_series(key: str, resets=None) -> list:
 def _limit_value(key: str, title: str):
     lim = claude_limits().get(key)
     if not lim:
-        return title, "–", None, "keine aktuelle Angabe"
+        return title, "–", None, _limits_problem or "keine aktuelle Angabe"
     pct, resets, stand = lim
     _record_limit(key, pct, stand)
     _history[f"series:{key}"] = limit_series(key, resets)
@@ -339,6 +359,8 @@ def _limit_value(key: str, title: str):
         st = datetime.fromtimestamp(stand)
         days = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
         sub = f"Stand {st:%H:%M}" if st.date() == datetime.now().date() else f"Stand {days[st.weekday()]} {st:%H:%M}"
+    if _limits_problem:
+        sub = _limits_problem          # Wert kann veraltet sein: ehrlich sagen, warum
     return title, f"{pct:.0f} %", pct / 100, sub
 
 
@@ -369,7 +391,7 @@ def details(kind: str):
         t5 = _limit_value("five_hour", "Claude 5 h")
         tw = _limit_value("seven_day", "Woche")
         _history[kind] = _history.get("series:five_hour", [])
-        return "Claude 5 h", t5[1], t5[2], f"Woche {tw[1]}"
+        return "Claude 5 h", t5[1], t5[2], _limits_problem or f"Woche {tw[1]}"
     if kind == "claude_week":
         t = _limit_value("seven_day", "Claude Woche")
         _history[kind] = _history.get("series:seven_day", [])

@@ -13,7 +13,10 @@ Ein Plugin definiert
 Eingeschaltet wird ein Plugin in den Einstellungen (Seite „Plugins“); Standard ist aus.
 
 api bietet:
-  api.register_limits_source(fn)   fn() -> {"five_hour": (Prozent, resets_at, Stand), "seven_day": ...}
+  api.register_limits_source(fn, refresh=None)
+                                   fn() -> {"five_hour": (Prozent, resets_at, Stand), "seven_day": ...,
+                                            "problem": "kurzer Hinweis" (optional)}
+                                   refresh() -> None: sofort neu abfragen (Tipp auf die Anzeige)
   api.log(text)
 """
 
@@ -28,9 +31,9 @@ _started: set = set()
 
 
 class PluginAPI:
-    def register_limits_source(self, fn):
+    def register_limits_source(self, fn, refresh=None):
         import livedata
-        livedata.register_limits_source(fn)
+        livedata.register_limits_source(fn, refresh)
 
     def unregister_limits_source(self, fn):
         import livedata

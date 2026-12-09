@@ -431,6 +431,10 @@ class MenuBarApp(QObject):
         if si >= len(scenes):
             return
         item = next((z for z in scenes[si].get("strip", []) if z.get("index") == zone), None)
+        if str((item or {}).get("live", "")).startswith("claude"):
+            import livedata
+            livedata.refresh_limits()          # Tipp auf die Claude-Anzeige: sofort neu abfragen
+            log("Claude-Kontingente: Abruf per Tipp")
         action = (item or {}).get("action")
         if not action:
             return
