@@ -1038,12 +1038,12 @@ class ConfigWindow(QMainWindow):
     def _update_footer(self):
         if not hasattr(self, "_footer"):
             return
-        prof = devices.active()
-        mode = cfg.get().get("device_mode", devices.MODE_AUTO)
         state = "verbunden" if self._connected else "nicht verbunden"
-        txt = f"{prof.name}: {state}\nHelligkeit {cfg.dev().get('brightness', 80)} %"
-        if mode != devices.MODE_AUTO:
-            txt += "  ·  Modell fest gewählt"
+        txt = f"{cfg.display_name()}: {state}\nHelligkeit {cfg.dev().get('brightness', 80)} %"
+        others = [k for k in (self._hid_thread.connected_keys() if self._hid_thread else [])
+                  if k != cfg.edit_key()]
+        if others:
+            txt += "  ·  läuft auch: " + ", ".join(cfg.display_name(k) for k in others)
         self._footer.setText(txt)
 
     def _toggle_theme(self):

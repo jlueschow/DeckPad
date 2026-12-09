@@ -1,7 +1,7 @@
 """
 MenuBarApp — macOS Menu-Bar-Icon via QSystemTrayIcon.
 Zeigt Szenen-Wechsel, Konfigurations-Öffner und Quit.
-Verbindet HIDThread-Signale mit ConfigWindow-Updates.
+Verbindet HIDManager-Signale (ein Gerät oder mehrere) mit ConfigWindow-Updates.
 
 SIGBUS-Schutz:
   Solange das Kontextmenü offen ist DARF weder setContextMenu() noch
@@ -29,7 +29,7 @@ from PySide6.QtGui import QIcon, QPixmap, QImage, QColor, QPainter, QFont
 from PySide6.QtCore import Qt, QObject, Slot, QTimer
 
 from config.config_manager import cfg
-# HIDThread + ConfigWindow werden lazy importiert:
+# HIDManager + ConfigWindow werden lazy importiert:
 #   hid_thread  → in _start_hid()        (spart ~4s auf langsamem Volume)
 #   config_window → in _init_config_window() (spart ~5s auf langsamem Volume)
 from app.log_window import show_log_window
@@ -68,7 +68,7 @@ def _make_tray_icon() -> QIcon:
 
 class MenuBarApp(QObject):
     """
-    Verbindet QSystemTrayIcon, HIDThread und ConfigWindow.
+    Verbindet QSystemTrayIcon, HIDManager und ConfigWindow.
     Wird einmal in app_main.py instanziiert.
     """
 
@@ -103,8 +103,8 @@ class MenuBarApp(QObject):
         runtime.on_timer_done(lambda label: self._notify(f"{label} abgelaufen", "DeckPad-Timer"))
 
         # Automatischer Seitenwechsel nach aktiver App
-        self._auto_prev = None       # Seite vor dem automatischen Wechsel
-        self._auto_scene = None      # automatisch gewählte Seite
+        self._auto_prev: dict = {}   # Gerät -> Seite vor dem automatischen Wechsel
+        self._auto_scene: dict = {}  # Gerät -> automatisch gewählte Seite
         self._front_app = ""
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(1000)
@@ -136,9 +136,6 @@ class MenuBarApp(QObject):
             return
 
         menu   = QMenu()
-        config = cfg.dev()
-        scenes = config.get("scenes", [])
-        active = config.get("active_scene", 0)
 
         # Status-Zeile (nicht anklickbar)
         status_action = menu.addAction(f"⬤  {self._status_text}")
@@ -166,12 +163,19 @@ class MenuBarApp(QObject):
                 a.setEnabled(False)
             menu.addSeparator()
 
-        # Szenen
-        for i, scene in enumerate(scenes):
-            name = scene.get("name", f"Szene {i+1}")
-            prefix = "✓  " if i == active else "    "
-            a = menu.addAction(f"{prefix}{name}")
-            a.triggered.connect(lambda checked, idx=i: self._switch_scene(idx))
+        # Seiten je angeschlossenem Gerät (ohne Gerät: das bearbeitete)
+        keys = self._device_keys()
+        for key in keys:
+            if len(keys) > 1:
+                hdr = menu.addAction(cfg.display_name(key))
+                hdr.setEnabled(False)
+            dev = cfg.dev(key)
+            active = dev.get("active_scene", 0)
+            for i, scene in enumerate(dev.get("scenes", [])):
+                name = scene.get("name", f"Szene {i+1}")
+                prefix = "✓  " if i == active else "    "
+                a = menu.addAction(f"{prefix}{name}")
+                a.triggered.connect(lambda checked, idx=i, k=key: self._switch_scene(idx, k))
 
         menu.addSeparator()
 
@@ -195,6 +199,18 @@ class MenuBarApp(QObject):
 
         self._tray.setContextMenu(menu)
         self._needs_rebuild = False
+
+    def _device_keys(self) -> list:
+        keys = self._hid_thread.connected_keys() if self._hid_thread else []
+        return keys or [cfg.edit_key()]
+
+    def _status_summary(self) -> str:
+        keys = self._hid_thread.connected_keys() if self._hid_thread else []
+        if not keys:
+            return "Kein Gerät verbunden"
+        if len(keys) == 1:
+            return f"{cfg.display_name(keys[0])} verbunden"
+        return f"{len(keys)} Geräte verbunden"
 
     def _on_menu_shown(self):
         """Menü wird geöffnet — HID-Polling pausieren und Rebuilds sperren."""
@@ -237,10 +253,10 @@ class MenuBarApp(QObject):
     # ── HID-Thread ─────────────────────────────────────────────────────────────
 
     def _start_hid(self):
-        from app.hid_thread import HIDThread, _run_action, _run_knob_action  # lazy
+        from app.hid_thread import HIDManager, _run_action, _run_knob_action  # lazy
         self._run_action      = _run_action
         self._run_knob_action = _run_knob_action
-        self._hid_thread = HIDThread()
+        self._hid_thread = HIDManager()
         self._hid_thread.connected.connect(self._on_connected)
         self._hid_thread.disconnected.connect(self._on_disconnected)
         self._hid_thread.status_message.connect(self._on_status)
@@ -258,35 +274,37 @@ class MenuBarApp(QObject):
 
     # ── HID-Signale ────────────────────────────────────────────────────────────
 
-    @Slot()
-    def _on_connected(self):
-        self._status_text = "Verbunden"
+    @Slot(str)
+    def _on_connected(self, key: str):
+        self._status_text = self._status_summary()
         self._rebuild_menu()
         if self._config_window:
-            self._config_window.update_device_status(True)
+            self._config_window.update_device_status(self._hid_thread.is_connected())
 
-    @Slot()
-    def _on_disconnected(self):
-        self._status_text = "Getrennt"
+    @Slot(str)
+    def _on_disconnected(self, key: str):
+        self._auto_prev.pop(key, None)
+        self._auto_scene.pop(key, None)
+        self._status_text = self._status_summary()
         self._rebuild_menu()
         if self._config_window:
-            self._config_window.update_device_status(False)
+            self._config_window.update_device_status(self._hid_thread.is_connected())
 
     @Slot(str)
     def _on_status(self, msg: str):
         self._status_text = msg
         self._rebuild_menu()   # Sicher: wird übersprungen wenn _menu_open
 
-    @Slot(int)
-    def _on_scene_changed_from_device(self, scene_index: int):
+    @Slot(str, int)
+    def _on_scene_changed_from_device(self, key: str, scene_index: int):
         self._rebuild_menu()
-        if self._config_window and self._config_window.isVisible():
+        if key == cfg.edit_key() and self._config_window and self._config_window.isVisible():
             self._config_window.select_scene(scene_index)
 
-    @Slot(int)
-    def _on_button_action(self, btn_index: int):
+    @Slot(str, int)
+    def _on_button_action(self, key: str, btn_index: int):
         """Main-Thread-Slot — sicher für Quartz/AppKit."""
-        config  = cfg.dev()
+        config  = cfg.dev(key)
         si      = config.get("active_scene", 0)
         scenes  = config.get("scenes", [])
         if si >= len(scenes):
@@ -297,15 +315,15 @@ class MenuBarApp(QObject):
             import runtime
             if btn["action"].get("type") == "open_config":
                 self._show_config()
-            elif self._run_action and runtime.press(btn, runtime.key(si, btn_index), self._run_action):
+            elif self._run_action and runtime.press(btn, runtime.key(si, btn_index, key), self._run_action):
                 if self._hid_thread:
-                    self._hid_thread.refresh_dynamic()   # neuen Zustand sofort zeigen
+                    self._hid_thread.refresh_dynamic(key)   # neuen Zustand sofort zeigen
             elif self._run_action:
                 self._run_action(btn["action"])
 
-    @Slot(int)
-    def _on_button_long(self, btn_index: int):
-        config = cfg.dev()
+    @Slot(str, int)
+    def _on_button_long(self, key: str, btn_index: int):
+        config = cfg.dev(key)
         si = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -319,7 +337,7 @@ class MenuBarApp(QObject):
         elif self._run_action:
             self._run_action(action)
             if self._hid_thread:
-                self._hid_thread.refresh_dynamic()
+                self._hid_thread.refresh_dynamic(key)
 
     # ── Mitteilungen ───────────────────────────────────────────────────────────
 
@@ -346,32 +364,35 @@ class MenuBarApp(QObject):
         if not name or name == self._front_app or name == "DeckPad":
             return
         self._front_app = name
-        config = cfg.dev()
+        for key in self._device_keys():
+            self._auto_page(key, name)
+
+    def _auto_page(self, key: str, app_name: str):
+        """Seite mit passender auto_app auf diesem Gerät zeigen bzw. danach zurückwechseln."""
+        config = cfg.dev(key)
         scenes = config.get("scenes", [])
         active = config.get("active_scene", 0)
-        low = name.lower()
+        low = app_name.lower()
         target = next((i for i, sc in enumerate(scenes)
                        if (sc.get("auto_app") or "").strip().lower() == low), None)
         if target is not None:
             if target != active:
-                if self._auto_scene is None:
-                    self._auto_prev = active
-                self._auto_scene = target
-                log(f"auto ▶ {name} aktiv → Seite {scenes[target].get('name')}")
-                self._switch_scene(target)
-        elif self._auto_scene is not None:
+                if key not in self._auto_scene:
+                    self._auto_prev[key] = active
+                self._auto_scene[key] = target
+                log(f"auto ▶ {app_name} aktiv → {cfg.display_name(key)}: Seite {scenes[target].get('name')}")
+                self._switch_scene(target, key)
+        elif key in self._auto_scene:
             # App verlassen: zurück zur vorherigen Seite, sofern niemand von Hand gewechselt hat
-            if active == self._auto_scene and self._auto_prev is not None \
-                    and self._auto_prev < len(scenes):
-                log("auto ▶ zurück zur vorherigen Seite")
-                self._switch_scene(self._auto_prev)
-            self._auto_scene = None
-            self._auto_prev = None
+            prev = self._auto_prev.pop(key, None)
+            if active == self._auto_scene.pop(key) and prev is not None and prev < len(scenes):
+                log(f"auto ▶ {cfg.display_name(key)}: zurück zur vorherigen Seite")
+                self._switch_scene(prev, key)
 
-    @Slot(int, int)
-    def _on_knob_action(self, knob_index: int, direction: int):
+    @Slot(str, int, int)
+    def _on_knob_action(self, key: str, knob_index: int, direction: int):
         """Main-Thread-Slot — sicher für Quartz/AppKit."""
-        config = cfg.dev()
+        config = cfg.dev(key)
         si     = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -381,11 +402,11 @@ class MenuBarApp(QObject):
         if knob and knob.get("action") and self._run_knob_action:
             self._run_knob_action(knob["action"], direction)
 
-    @Slot(int)
-    def _on_knob_press_action(self, knob_index: int):
+    @Slot(str, int)
+    def _on_knob_press_action(self, key: str, knob_index: int):
         """Main-Thread-Slot für Knob-Druck — sicher für Quartz/AppKit."""
         log(f"knob ▶ press  index={knob_index}")
-        config = cfg.dev()
+        config = cfg.dev(key)
         si     = config.get("active_scene", 0)
         scenes = config.get("scenes", [])
         if si >= len(scenes):
@@ -409,11 +430,12 @@ class MenuBarApp(QObject):
 
     # ── Szenen-Wechsel ─────────────────────────────────────────────────────────
 
-    def _switch_scene(self, idx: int):
+    def _switch_scene(self, idx: int, key: str = None):
+        key = key or cfg.edit_key()
         if self._hid_thread:
-            self._hid_thread.upload_scene_now(idx)
+            self._hid_thread.upload_scene_now(idx, key)
         self._rebuild_menu()
-        if self._config_window and self._config_window.isVisible():
+        if key == cfg.edit_key() and self._config_window and self._config_window.isVisible():
             self._config_window.select_scene(idx)
 
     @Slot(int)
@@ -422,10 +444,10 @@ class MenuBarApp(QObject):
             self._hid_thread.upload_scene_now(scene_index)
         self._rebuild_menu()
 
-    @Slot(int)
-    def _on_strip_action(self, zone: int):
+    @Slot(str, int)
+    def _on_strip_action(self, key: str, zone: int):
         """Tipp auf die Touch-Leiste (Main-Thread)."""
-        config = cfg.dev()
+        config = cfg.dev(key)
         scenes = config.get("scenes", [])
         si = config.get("active_scene", 0)
         if si >= len(scenes):
@@ -449,6 +471,8 @@ class MenuBarApp(QObject):
         self._tray.setToolTip(f"{devices.get(profile_id).name} Konfiguration")
         if self._config_window:
             self._config_window.on_device_changed(profile_id)
+            if self._hid_thread:
+                self._config_window.update_device_status(self._hid_thread.is_connected())
         self._rebuild_menu()
 
     @Slot(str)

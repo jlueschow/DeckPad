@@ -173,10 +173,10 @@ class PreferencesWindow(QDialog):
             max(0, self._dev_mode_combo.findData(cfg.get().get("device_mode", devices.MODE_AUTO))))
         self._dev_mode_combo.currentIndexChanged.connect(
             lambda _i: self.device_mode_changed.emit(self._dev_mode_combo.currentData()))
-        self._dev_name_lbl = QLabel(devices.active().name)
+        self._dev_name_lbl = QLabel(cfg.display_name())
         self._dev_conn_lbl = QLabel("—")
         fl.addRow("Modellwahl:", self._dev_mode_combo)
-        fl.addRow("Aktives Modell:", self._dev_name_lbl)
+        fl.addRow("Bearbeitetes Gerät:", self._dev_name_lbl)
         fl.addRow("Status:", self._dev_conn_lbl)
         lay.addWidget(grp)
 
@@ -202,7 +202,7 @@ class PreferencesWindow(QDialog):
         self.brightness_changed.emit(v)
 
     def on_device_changed(self, profile_id: str):
-        self._dev_name_lbl.setText(devices.get(profile_id).name)
+        self._dev_name_lbl.setText(cfg.display_name())
         self._bright.blockSignals(True)
         self._bright.setValue(cfg.dev().get("brightness", 80))
         self._bright_lbl.setText(f"{self._bright.value()} %")

@@ -673,7 +673,8 @@ class SceneWidget(QWidget):
                 slot = ButtonSlot(data)
                 if self._scene_index is not None:
                     import runtime
-                    slot.set_key(runtime.key(self._scene_index, idx))
+                    from config.config_manager import cfg
+                    slot.set_key(runtime.key(self._scene_index, idx, cfg.edit_key()))
                     slot._refresh()
                 slot.clicked_edit.connect(
                     lambda d, i=idx: self.button_edit_requested.emit(i, d)

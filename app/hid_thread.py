@@ -7,11 +7,15 @@ Warum:
   Background-Thread-Aufruf von HIDAPI mit NSApplication's Haupt-Run-Loop
   → SIGBUS. Einzig sichere Lösung: alle HIDAPI-Aufrufe vom Main-Thread.
 
-Architektur:
-  HIDThread (QObject, Main-Thread)
-    — _try_connect()     : device.connect() + Initialisierung (Main-Thread)
+Architektur (mehrere Geräte gleichzeitig):
+  HIDManager (QObject, Main-Thread)
+    — _scan()  [2s]      : devices.detect_all(), je neuem Gerät eine DeviceSession
+    — leitet die Signale der Sessions mit Geräteschlüssel weiter
+  DeviceSession (QObject, Main-Thread) — genau ein Gerät
+    — connect_device()   : device.connect(path) + Initialisierung (Main-Thread)
     — _tick()  [10ms]    : device.read() + Upload fertig-gerenderter Icons
-    — _reconnect_timer   : erneuter Verbindungsversuch nach Fehler
+    — lost               : HID-Fehler; der Manager verwirft die Session, der nächste Scan
+                           verbindet das Gerät neu (der HID-Pfad ändert sich beim Einstecken)
     — _start_render()    : startet Icon-Render in threading.Thread (nur Pillow)
 
   _IconRenderWorker (threading.Thread, daemon)
@@ -32,32 +36,32 @@ import actions
 import runtime
 
 
-class HIDThread(QObject):
+class DeviceSession(QObject):
     """
-    Öffentliche Schnittstelle — identisch zur alten Version.
-    Alle HIDAPI-Aufrufe laufen auf dem Main-Thread.
+    Bedient genau ein Gerät (config["devices"][key]). Alle HIDAPI-Aufrufe auf dem Main-Thread.
+    Signale ohne Geräteschlüssel; der HIDManager hängt ihn beim Weiterleiten an.
     """
     button_pressed       = Signal(int)      # button index 1–6
     scene_changed        = Signal(int)      # neuer Szenen-Index nach Wechsel
     knob_turned          = Signal(int, int) # knob index, direction +1/-1
     knob_pressed         = Signal(int)      # knob index
-    connected            = Signal()
-    disconnected         = Signal()
+    lost                 = Signal()         # Verbindung abgebrochen (Session ist danach tot)
     status_message       = Signal(str)
     open_config_requested = Signal()        # Nav-Button → Einstellungen öffnen
     strip_tapped         = Signal(int)      # Touch-Leiste: Zone 1–4
     button_long_pressed  = Signal(int)      # Taste mit "long_action" lange gedrückt
-    device_changed       = Signal(str)      # Profil-ID des jetzt aktiven Modells
 
-    def __init__(self, parent=None):
+    def __init__(self, key: str, path: bytes, parent=None):
         super().__init__(parent)
         self._device  = None            # Treiber des verbundenen Modells
-        self._key     = None            # Schlüssel des Geräts in config["devices"]
-        self._profile = devices.active()
+        self._key     = key             # Schlüssel des Geräts in config["devices"]
+        self._path    = path            # HID-Pfad für connect()
+        self._profile = cfg.profile(key)
+        self._name    = cfg.display_name(key)
         self._running = False
         self._connected = False
-        self._current_scene = 0
-        self._config  = None
+        self._config  = cfg.dev(key)
+        self._current_scene = self._config.get("active_scene", 0)
 
         # Verhindert veraltete Icon-Renders nach schnellen Szenen-Wechseln
         self._render_gen = 0
@@ -96,27 +100,14 @@ class HIDThread(QObject):
         self._long_timer.setInterval(500)
         self._long_timer.timeout.connect(self._on_long_timeout)
 
-        # 3-s-Reconnect nach Verbindungsabbruch
-        self._reconnect_timer = QTimer(self)
-        self._reconnect_timer.setInterval(3000)
-        self._reconnect_timer.setSingleShot(True)
-        self._reconnect_timer.timeout.connect(self._try_connect)
-
     # ── Lifecycle (gleiche API wie zuvor) ──────────────────────────────────────
-
-    def start(self):
-        """Startet den Verbindungsversuch (nächste Event-Loop-Iteration)."""
-        self._running = True
-        self._dante_status_timer.start()  # Dante-Status-Polling starten
-        self._live_timer.start()
-        self._dyn_timer.start()
-        QTimer.singleShot(0, self._try_connect)
 
     def stop(self):
         self._running = False
-        self._poll_timer.stop()
-        self._reconnect_timer.stop()
-        self._dante_status_timer.stop()  # Dante-Status-Polling stoppen
+        self._connected = False
+        for t in (self._poll_timer, self._dante_status_timer, self._live_timer,
+                  self._dyn_timer, self._long_timer):
+            t.stop()
         self._close_device()
 
     def _close_device(self):
@@ -127,10 +118,6 @@ class HIDThread(QObject):
                 pass
         self._device = None
 
-    def wait(self, msecs: int = 2000):
-        """Kompatibilitäts-Stub (kein Background-Thread mehr)."""
-        pass
-
     def pause_polling(self):
         """Stoppt HID-Polling — aufrufen solange Kontextmenü offen ist."""
         self._poll_timer.stop()
@@ -140,42 +127,19 @@ class HIDThread(QObject):
         if self._connected:
             self._poll_timer.start()
 
+    @property
+    def key(self) -> str:
+        return self._key
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
     # ── UI → HID: Befehle ─────────────────────────────────────────────────────
 
     def upload_scene_now(self, scene_index: int):
         """Startet asynchrones Icon-Rendern; Upload auf Main-Thread wenn fertig."""
         self._start_render(scene_index)
-
-    def set_device_mode(self, mode: str):
-        """
-        Modellwahl aus der UI: "auto" oder eine Profil-ID. Trennt das Gerät und verbindet neu;
-        bei fester Wahl wird die Konfiguration des Modells auch ohne Gerät geladen (Offline-Bearbeitung).
-        """
-        cfg.set_device_mode(mode)
-        self._poll_timer.stop()
-        self._reconnect_timer.stop()
-        was_connected = self._connected
-        self._close_device()
-        self._connected = False
-        if was_connected:
-            self.disconnected.emit()
-        if mode != devices.MODE_AUTO:
-            # Offline-Bearbeitung: bekanntes Gerät des Modells, sonst neuer Eintrag für das Modell
-            key = cfg.find_device(mode) or cfg.claim_device(cfg._placeholder(mode), mode)
-            self._activate_device(key)
-        if self._running:
-            QTimer.singleShot(0, self._try_connect)
-
-    def _activate_device(self, key: str):
-        """Bedient ab jetzt das Gerät `key` und macht es zum bearbeiteten Gerät der Oberfläche."""
-        changed = key != cfg.edit_key() or key != self._key
-        cfg.set_edit_device(key)
-        self._key = key
-        self._profile = cfg.profile(key)
-        self._config = cfg.dev(key)
-        self._current_scene = self._config.get("active_scene", 0)
-        if changed:
-            self.device_changed.emit(self._profile.id)
 
     def set_brightness_now(self, value: int):
         """Helligkeit sofort setzen (Main-Thread, HID-Write)."""
@@ -187,45 +151,32 @@ class HIDThread(QObject):
 
     # ── Verbindung ─────────────────────────────────────────────────────────────
 
-    def _try_connect(self):
-        if not self._running:
-            return
+    connect_error = ""
+
+    def connect_device(self) -> bool:
+        """Öffnet das Gerät und lädt die aktive Seite. False bei Fehler (Session dann verwerfen)."""
         try:
-            mode = cfg.get().get("device_mode", devices.MODE_AUTO)
-            found = devices.detect_all()
-            if mode != devices.MODE_AUTO:
-                found = [d for d in found if d.profile.id == mode]
-            if not found:
-                names = " / ".join(p.name for p in devices.PROFILES.values()) \
-                    if mode == devices.MODE_AUTO else devices.get(mode).name
-                raise RuntimeError(f"{names} nicht gefunden")
-            # Zuletzt bearbeitetes Gerät zuerst, dann eins vom gleichen Modell
-            edit = cfg.edit_key()
-            pick = next((d for d in found if d.key == edit), None) \
-                or next((d for d in found if d.profile.id == cfg.profile(edit).id), found[0])
-            self._activate_device(cfg.claim_device(pick.key, pick.profile.id))
-            profile = pick.profile
             self._close_device()
-            self._device = profile.make_driver()
+            self._device = self._profile.make_driver()
             # ── HIDAPI-Connect auf Main-Thread (IOKit-safe!) ──
             brightness = self._config.get("brightness", 80)
             if hasattr(self._device, "_brightness"):
                 self._device._brightness = brightness
-            self._device.connect(pick.path)
-            brightness = self._config.get("brightness", 80)
+            self._device.connect(self._path)
             self._device.set_brightness(brightness)
-            self._connected = True
-            self.connected.emit()
-            self.status_message.emit(f"{profile.name} verbunden")
-            # Icons rendern (Background), Upload via _tick() (Main-Thread)
-            self._start_render(self._config.get("active_scene", 0))
-            self._poll_timer.start()
         except Exception as e:
             self._close_device()
-            self.status_message.emit(f"Verbindungsfehler: {e}")
-            self.disconnected.emit()
-            if self._running:
-                self._reconnect_timer.start()
+            self.connect_error = str(e)
+            return False
+        self._running = True
+        self._connected = True
+        # Icons rendern (Background), Upload via _tick() (Main-Thread)
+        self._start_render(self._config.get("active_scene", 0))
+        self._poll_timer.start()
+        self._dante_status_timer.start()
+        self._live_timer.start()
+        self._dyn_timer.start()
+        return True
 
     # ── 10-ms-Tick (Main-Thread) ───────────────────────────────────────────────
 
@@ -288,13 +239,12 @@ class HIDThread(QObject):
             self._on_hid_error(e)
 
     def _on_hid_error(self, exc: Exception):
-        self._poll_timer.stop()
-        self._connected = False
-        self._close_device()
-        self.status_message.emit(f"Verbindungsfehler: {exc}")
-        self.disconnected.emit()
-        if self._running:
-            self._reconnect_timer.start()   # Gerät wieder einstecken oder anderes Modell anschließen
+        if not self._running:
+            return
+        self.stop()
+        self.status_message.emit(f"{self._name} getrennt: {exc}")
+        log(f"HID ✗ {self._name} getrennt: {exc}")
+        self.lost.emit()
 
     # ── Dante Voice Status-Polling (500-ms-Tick) ────────────────────────────────
     def _check_dante_status(self):
@@ -414,7 +364,7 @@ class HIDThread(QObject):
             return
         changed = []
         for btn in scenes[si].get("buttons", []):
-            k = runtime.key(si, btn.get("index"))
+            k = runtime.key(si, btn.get("index"), self._key)
             sig = runtime.signature(btn, k)
             if sig is None:
                 continue
@@ -499,13 +449,14 @@ class HIDThread(QObject):
         self._dyn_sig = {}   # dynamische Tasten danach einmal frisch nachziehen
         render_q = self._render_queue
         profile  = self._profile
+        dev_key  = self._key
 
         def _render_worker():
             """Rein in Pillow — kein HIDAPI, kein Quartz, thread-sicher."""
             rendered = []
             for btn in buttons:
                 try:
-                    jpeg = _render_icon(btn, profile, scene_index)
+                    jpeg = _render_icon(btn, profile, scene_index, dev_key)
                 except Exception:
                     try:
                         jpeg = make_icon(btn.get("label", ""), size=profile.icon_size,
@@ -523,6 +474,183 @@ class HIDThread(QObject):
 
         t = threading.Thread(target=_render_worker, daemon=True, name="IconRender")
         t.start()
+
+
+class HIDManager(QObject):
+    """
+    Findet alle angeschlossenen Geräte und betreibt je Gerät eine DeviceSession.
+    Signale tragen den Geräteschlüssel (config["devices"]) als erstes Argument.
+    Methoden ohne `key` wirken auf das Gerät, das die Oberfläche bearbeitet (cfg.edit_key()).
+    """
+    button_pressed        = Signal(str, int)
+    scene_changed         = Signal(str, int)
+    knob_turned           = Signal(str, int, int)
+    knob_pressed          = Signal(str, int)
+    strip_tapped          = Signal(str, int)
+    button_long_pressed   = Signal(str, int)
+    connected             = Signal(str)
+    disconnected          = Signal(str)
+    status_message        = Signal(str)
+    open_config_requested = Signal()
+    device_changed        = Signal(str)      # Profil-ID des jetzt bearbeiteten Geräts
+
+    SCAN_INTERVAL = 2000
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._sessions: dict[str, DeviceSession] = {}
+        self._failed: set = set()        # Geräte, deren Öffnen scheiterte (Meldung nur einmal)
+        self._running = False
+        self._paused = False
+        self._last_seen = None
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(self.SCAN_INTERVAL)
+        self._scan_timer.timeout.connect(self._scan)
+
+    # ── Lifecycle ──────────────────────────────────────────────────────────────
+
+    def start(self):
+        self._running = True
+        self._scan_timer.start()
+        QTimer.singleShot(0, self._scan)
+
+    def stop(self):
+        self._running = False
+        self._scan_timer.stop()
+        for key in list(self._sessions):
+            self._drop(key, emit=False)
+
+    def wait(self, msecs: int = 2000):
+        """Kompatibilitäts-Stub (kein Background-Thread)."""
+        pass
+
+    def pause_polling(self):
+        """Tray-Menü offen: weder lesen noch suchen (NSMenu + HIDAPI → SIGBUS)."""
+        self._paused = True
+        self._scan_timer.stop()
+        for s in self._sessions.values():
+            s.pause_polling()
+
+    def resume_polling(self):
+        self._paused = False
+        if self._running:
+            self._scan_timer.start()
+        for s in self._sessions.values():
+            s.resume_polling()
+
+    # ── Geräte finden ──────────────────────────────────────────────────────────
+
+    def _scan(self):
+        if not self._running or self._paused:
+            return
+        try:
+            found = devices.detect_all()
+        except Exception as e:
+            log(f"HID ✗ Suche: {e}")
+            return
+        seen = tuple(sorted(d.key for d in found))
+        if seen != self._last_seen:
+            self._last_seen = seen
+            if not found:
+                self.status_message.emit("Kein Gerät gefunden")
+        new_keys = []
+        for d in found:
+            if d.key in self._sessions:
+                continue
+            key = cfg.claim_device(d.key, d.profile.id)
+            session = DeviceSession(key, d.path, self)
+            name = cfg.display_name(key)
+            if not session.connect_device():
+                session.deleteLater()
+                if key not in self._failed:
+                    self._failed.add(key)
+                    self.status_message.emit(f"{name}: Verbindungsfehler: {session.connect_error}")
+                    log(f"HID ✗ {name} lässt sich nicht öffnen: {session.connect_error}")
+                continue
+            self._failed.discard(key)
+            self._wire(session)
+            self._sessions[key] = session
+            log(f"HID ▶ {name} verbunden ({key})")
+            self.status_message.emit(f"{name} verbunden")
+            self.connected.emit(key)
+            new_keys.append(key)
+        # Erst nach dem ganzen Scan: ist das bearbeitete Gerät nicht angeschlossen,
+        # das erste neu verbundene bearbeiten
+        if new_keys and cfg.edit_key() not in self._sessions:
+            cfg.set_edit_device(new_keys[0])
+            self.device_changed.emit(cfg.profile(new_keys[0]).id)
+
+    def _wire(self, s: DeviceSession):
+        k = s.key
+        s.button_pressed.connect(lambda i: self.button_pressed.emit(k, i))
+        s.scene_changed.connect(lambda i: self.scene_changed.emit(k, i))
+        s.knob_turned.connect(lambda i, d: self.knob_turned.emit(k, i, d))
+        s.knob_pressed.connect(lambda i: self.knob_pressed.emit(k, i))
+        s.strip_tapped.connect(lambda i: self.strip_tapped.emit(k, i))
+        s.button_long_pressed.connect(lambda i: self.button_long_pressed.emit(k, i))
+        s.status_message.connect(self.status_message)
+        s.open_config_requested.connect(self.open_config_requested)
+        s.lost.connect(lambda: QTimer.singleShot(0, lambda: self._drop(k)))
+
+    def _drop(self, key: str, emit: bool = True):
+        s = self._sessions.pop(key, None)
+        if s is None:
+            return
+        s.stop()
+        s.deleteLater()
+        self._last_seen = None
+        if emit:
+            self.disconnected.emit(key)
+
+    # ── Abfragen ───────────────────────────────────────────────────────────────
+
+    def connected_keys(self) -> list:
+        return list(self._sessions)
+
+    def is_connected(self, key: str = None) -> bool:
+        return (key or cfg.edit_key()) in self._sessions
+
+    def current_scene(self, key: str = None):
+        s = self._sessions.get(key or cfg.edit_key())
+        return s.current_scene if s else None
+
+    # ── UI → Gerät ─────────────────────────────────────────────────────────────
+
+    def upload_scene_now(self, scene_index: int, key: str = None):
+        key = key or cfg.edit_key()
+        s = self._sessions.get(key)
+        if s:
+            s.upload_scene_now(scene_index)
+        else:
+            cfg.set_active_scene(scene_index, key)   # offline: nur merken
+
+    def set_brightness_now(self, value: int, key: str = None):
+        s = self._sessions.get(key or cfg.edit_key())
+        if s:
+            s.set_brightness_now(value)
+
+    def refresh_dynamic(self, key: str = None):
+        for k, s in list(self._sessions.items()):
+            if key is None or k == key:
+                s.refresh_dynamic()
+
+    def edit_device(self, key: str):
+        """Oberfläche bearbeitet ab jetzt `key` (die Geräte laufen alle weiter)."""
+        if key == cfg.edit_key():
+            return
+        cfg.set_edit_device(key)
+        self.device_changed.emit(cfg.profile(key).id)
+
+    def set_device_mode(self, mode: str):
+        """
+        Übergang bis zur Geräteliste (Schritt 5): Modellknopf im Hauptfenster wählt das bearbeitete
+        Gerät. Bevorzugt ein angeschlossenes Gerät des Modells, sonst ein bekanntes (offline bearbeiten).
+        """
+        if mode == devices.MODE_AUTO:
+            return
+        key = next((k for k in self._sessions if cfg.profile(k).id == mode), None) \
+            or cfg.find_device(mode) or cfg.claim_device(cfg._placeholder(mode), mode)
+        self.edit_device(key)
 
 
 _STRIP_ACTION_NAMES = {
@@ -568,9 +696,9 @@ if getattr(sys, "frozen", False):
 else:
     BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-def _render_icon(btn: dict, profile: "devices.DeviceProfile", scene_index: int = 0) -> bytes:
+def _render_icon(btn: dict, profile: "devices.DeviceProfile", scene_index: int, dev_key: str) -> bytes:
     size, rot = profile.icon_size, profile.icon_rotation
-    dyn = runtime.render(btn, runtime.key(scene_index, btn.get("index")), size, rot)
+    dyn = runtime.render(btn, runtime.key(scene_index, btn.get("index"), dev_key), size, rot)
     if dyn:
         return dyn
     icon  = btn.get("icon") or {}

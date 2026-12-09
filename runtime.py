@@ -2,7 +2,8 @@
 Laufzeit-Zustand und neue Aktionen der Tasten.
 
 Zustandsbehaftete Tasten (Umschalter, Timer, Stoppuhr, Mikrofon) und Status-Tasten der
-Überwachung werden hier gerendert und bedient. Der Schlüssel einer Taste ist "<Szene>:<Index>".
+Überwachung werden hier gerendert und bedient. Der Schlüssel einer Taste ist
+"<Gerät>/<Szene>:<Index>", damit zwei Geräte ihren Zustand nicht teilen.
 
 Neue zustandslose Aktionen (Mehrfach-Aktion, Home Assistant, Dante „alle trennen“) laufen über
 run_extra(); Netzwerkzugriffe dabei in einem Daemon-Thread, nie im Main-Thread.
@@ -27,8 +28,8 @@ _timer_done_callbacks: list = []
 DYNAMIC_ACTIONS = ("toggle", "timer", "stopwatch", "mic_mute")
 
 
-def key(scene_index, btn_index) -> str:
-    return f"{scene_index}:{btn_index}"
+def key(scene_index, btn_index, device: str) -> str:
+    return f"{device}/{scene_index}:{btn_index}"
 
 
 def on_timer_done(cb):

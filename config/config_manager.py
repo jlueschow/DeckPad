@@ -194,6 +194,18 @@ class ConfigManager:
     def profile(self, key: str = None) -> devices.DeviceProfile:
         return devices.get(self.dev(key)["profile"])
 
+    def display_name(self, key: str = None) -> str:
+        """Eigener Name, sonst Modellname; bei mehreren Geräten des Modells mit Seriennummer-Ende."""
+        key = key or self.edit_key()
+        d = self.dev(key)
+        if d.get("name"):
+            return d["name"]
+        name = self.profile(key).name
+        twins = [k for k in self._known_keys() if self.dev(k)["profile"] == d["profile"]]
+        if len(twins) > 1 and not key.startswith(self.PLACEHOLDER):
+            name += f" …{key[-4:]}"
+        return name
+
     def set_edit_device(self, key: str):
         """Wählt das Gerät, das die Oberfläche bearbeitet."""
         if key not in self._known_keys() or key == self.edit_key():
