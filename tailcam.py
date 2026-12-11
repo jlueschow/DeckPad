@@ -185,6 +185,7 @@ def _clamp(value, low, high):
 class TailCams:
     def __init__(self, hosts: dict, password_fn):
         self.cams = {n: Camera(n, h, password_fn) for n, h in hosts.items() if h}
+        self.current = next(iter(self.cams), "")   # Kamera der Seite "Kamera einrichten"
         self.value_index = 0                 # Regler 3: Helligkeit / Kontrast / Sättigung
         self.flash = None                    # (Kamera, gelungen, Zeitpunkt) nach "Angleichen"
         self.asked: dict = {}                # Kamera -> Zeitpunkt des letzten "Verfolgen ein"
@@ -299,8 +300,19 @@ class TailCams:
         self._submit(cam.name, lambda c: c.request(method, path, body))
 
     # Bedienung
+    def resolve(self, name: str) -> str:
+        """Leerer Name = die Kamera, die auf der Seite "Kamera einrichten" gerade gewählt ist."""
+        return name or self.current
+
     def run(self, action: dict):
-        name, cmd = action.get("cam", ""), action.get("cmd", "")
+        name, cmd = self.resolve(action.get("cam", "")), action.get("cmd", "")
+        if cmd == "next_cam":
+            names = list(self.cams)
+            if names:
+                self.current = names[(names.index(self.current) + 1) % len(names)] \
+                    if self.current in names else names[0]
+                log(f"tailcam ▶ Seite zeigt jetzt {self.current}")
+            return
         cam = self.cams.get(name)
         if cmd == "value_next":
             self.value_index = (self.value_index + 1) % len(VALUES)
@@ -409,6 +421,7 @@ class TailCams:
         self._submit(source.name, job)
 
     def turn(self, name: str, axis: str, direction: int):
+        name = self.resolve(name)
         cam = self.cams.get(name)
         if not cam or cam.problem or not cam.image or cam.via:
             return
@@ -446,13 +459,16 @@ class TailCams:
 
     def key_state(self, icon: dict, label: str, on_air: bool):
         """(Titel, Wert, Unterzeile, Zustand) einer Taste."""
-        name, view = icon.get("cam", ""), icon.get("view", "")
+        name, view = self.resolve(icon.get("cam", "")), icon.get("view", "")
         self.watch(name)
         cam = self.cams.get(name)
         if view == "head":
             if cam is None or cam.problem:
                 return "Einrichten", name, cam.problem if cam else "keine Adresse", "unknown"
             where = " · über Talent" if cam.via else ""
+            if not icon.get("cam"):
+                return "drücken: nächste", name, ("AUF SENDUNG" if on_air else "bereit") + where, \
+                    "bad" if on_air else "on"
             return "Einrichten", name, ("AUF SENDUNG" if on_air else "bereit") + where, \
                 "bad" if on_air else "off"
         if view == "match":
@@ -505,6 +521,7 @@ class TailCams:
         """Zone der Touch-Leiste: (Titel, Wert, Füllgrad, Zusatz, Verlauf, Farbe)."""
         green, orange, white, grey, red = ((48, 209, 88), (255, 159, 10), (200, 200, 208),
                                            (110, 110, 118), (255, 69, 58))
+        name = self.resolve(name)
         self.watch(name)
         cam = self.cams.get(name)
         title = {"ev": "Belichtung", "kelvin": "Farbtemp.", "value": VALUES[self.value_index][1],

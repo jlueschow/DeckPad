@@ -120,6 +120,20 @@ class TailCamTest(unittest.TestCase):
         self.assertTrue(cams._jobs.empty())
         self.assertEqual(cams.key_state({"cam": "Tail 3", "view": "tempo"}, "Folge-Tempo", False)[2], "nur auf Sendung")
 
+    def test_one_page_cycles_cameras(self):
+        cams, sent = connected()
+        icon = {"view": "head"}
+        self.assertEqual(cams.key_state(icon, "Kamera", False)[1], "Tail 1")
+        cams.run({"cmd": "next_cam"})
+        cams.run({"cmd": "next_cam"})
+        self.assertEqual(cams.key_state(icon, "Kamera", False)[1], "Tail 3")
+        cams.run({"cmd": "hdr"})
+        cams.turn("", "ev", 1)
+        drain(cams)
+        self.assertEqual({n for n, *_ in sent}, {"Tail 3"})
+        cams.run({"cmd": "next_cam"})
+        self.assertEqual(cams.current, "Tail 1")
+
 
 if __name__ == "__main__":
     unittest.main()

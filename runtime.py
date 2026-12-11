@@ -112,7 +112,8 @@ def display(btn: dict, k: str):
         return talent.get().key_state(btn["icon"], label)
     if kind == "tailcam":
         import tailcam
-        return tailcam.get().key_state(btn["icon"], label, _on_air(btn["icon"].get("cam", "")))
+        cams = tailcam.get()
+        return cams.key_state(btn["icon"], label, _on_air(cams.resolve(btn["icon"].get("cam", ""))))
     if kind == "monitor":
         import monitoring
         title, value, sub, state = monitoring.get().display((btn.get("icon") or {}).get("source", ""))

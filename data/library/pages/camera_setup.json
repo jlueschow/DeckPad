@@ -1,17 +1,20 @@
 {
-    "id": "tail3_setup",
-    "name": "Tail 3 einrichten",
-    "description": "Bild- und Tracking-Einstellungen der OBSBOT Tail 2 „Tail 3“ (AKP05)",
+    "id": "camera_setup",
+    "name": "Kamera einrichten",
+    "description": "Bild- und Tracking-Einstellungen der OBSBOT Tail 2; Taste 1 wechselt die Kamera (AKP05)",
     "buttons": [
         {
             "index": 1,
-            "label": "Tail 3",
+            "label": "Kamera",
             "icon": {
                 "type": "tailcam",
-                "view": "head",
-                "cam": "Tail 3"
+                "view": "head"
             },
             "action": {
+                "type": "tailcam",
+                "cmd": "next_cam"
+            },
+            "long_action": {
                 "type": "scene_goto",
                 "name": "Talent Kameras"
             }
@@ -21,12 +24,10 @@
             "label": "Verfolgen",
             "icon": {
                 "type": "tailcam",
-                "view": "track",
-                "cam": "Tail 3"
+                "view": "track"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "track"
             }
         },
@@ -35,12 +36,10 @@
             "label": "Folge-Tempo",
             "icon": {
                 "type": "tailcam",
-                "view": "tempo",
-                "cam": "Tail 3"
+                "view": "tempo"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "tempo"
             }
         },
@@ -49,12 +48,10 @@
             "label": "Nur ich",
             "icon": {
                 "type": "tailcam",
-                "view": "onlyme",
-                "cam": "Tail 3"
+                "view": "onlyme"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "onlyme"
             }
         },
@@ -63,17 +60,14 @@
             "label": "Fokus",
             "icon": {
                 "type": "tailcam",
-                "view": "focus",
-                "cam": "Tail 3"
+                "view": "focus"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "focus_auto"
             },
             "long_action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "focus_manual"
             }
         },
@@ -82,12 +76,10 @@
             "label": "Belichtung",
             "icon": {
                 "type": "tailcam",
-                "view": "exposure",
-                "cam": "Tail 3"
+                "view": "exposure"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "exposure"
             }
         },
@@ -96,12 +88,10 @@
             "label": "Weißabgl.",
             "icon": {
                 "type": "tailcam",
-                "view": "balance",
-                "cam": "Tail 3"
+                "view": "balance"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "balance"
             }
         },
@@ -110,12 +100,10 @@
             "label": "Bildstil",
             "icon": {
                 "type": "tailcam",
-                "view": "style",
-                "cam": "Tail 3"
+                "view": "style"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "style"
             }
         },
@@ -124,12 +112,10 @@
             "label": "HDR",
             "icon": {
                 "type": "tailcam",
-                "view": "hdr",
-                "cam": "Tail 3"
+                "view": "hdr"
             },
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "hdr"
             }
         },
@@ -138,13 +124,11 @@
             "label": "Angleichen",
             "icon": {
                 "type": "tailcam",
-                "view": "match",
-                "cam": "Tail 3"
+                "view": "match"
             },
             "action": null,
             "long_action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "match"
             }
         }
@@ -155,12 +139,10 @@
             "label": "Belichtung",
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "axis": "ev"
             },
             "press_action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "ev_zero"
             }
         },
@@ -169,12 +151,10 @@
             "label": "Farbtemp.",
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "axis": "kelvin"
             },
             "press_action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "balance_auto"
             }
         },
@@ -183,12 +163,10 @@
             "label": "Bildwert",
             "action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "axis": "value"
             },
             "press_action": {
                 "type": "tailcam",
-                "cam": "Tail 3",
                 "cmd": "value_next"
             }
         },
@@ -207,28 +185,28 @@
             "index": 1,
             "label": "",
             "action": null,
-            "live": "tailcam:ev:Tail 3"
+            "live": "tailcam:ev:"
         },
         {
             "id": "strip_2",
             "index": 2,
             "label": "",
             "action": null,
-            "live": "tailcam:kelvin:Tail 3"
+            "live": "tailcam:kelvin:"
         },
         {
             "id": "strip_3",
             "index": 3,
             "label": "",
             "action": null,
-            "live": "tailcam:value:Tail 3"
+            "live": "tailcam:value:"
         },
         {
             "id": "strip_4",
             "index": 4,
             "label": "",
             "action": null,
-            "live": "tailcam:battery:Tail 3"
+            "live": "tailcam:battery:"
         }
     ]
 }

@@ -41,9 +41,7 @@ a = Analysis(
         ("data/library/pages/logic_pro_files.json",     "data/library/pages"),
         ("data/library/pages/systemmonitor.json",       "data/library/pages"),
         ("data/library/pages/talent_cameras.json", "data/library/pages"),
-        ("data/library/pages/tail1_setup.json", "data/library/pages"),
-        ("data/library/pages/tail2_setup.json", "data/library/pages"),
-        ("data/library/pages/tail3_setup.json", "data/library/pages"),
+        ("data/library/pages/camera_setup.json", "data/library/pages"),
         # Statuszeile für Claude Code (liefert die Kontingente in Prozent)
         ("tools/claude_limits_statusline.py",           "tools"),
         # SF-Symbol-Icons für Bibliotheks-Buttons

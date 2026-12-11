@@ -348,7 +348,7 @@ class DeviceSession(QObject):
                 held["fired"] = True
                 log(f"HID ▶ langer Druck  index={idx}")
                 long_action = self._button(idx).get("long_action") or {}
-                if not self._navigate(long_action.get("type", "")):
+                if not self._navigate(long_action.get("type", ""), long_action.get("name", "")):
                     self.button_long_pressed.emit(idx)
 
     # ── Dynamische Tasten (1-s-Tick, Main-Thread) ─────────────────────────────
