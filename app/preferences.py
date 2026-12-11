@@ -60,7 +60,7 @@ class PreferencesWindow(QDialog):
     brightness_changed  = Signal(int)
     device_mode_changed = Signal(str)
 
-    PAGES = ["Allgemein", "Gerät", "Überwachung", "Dante DDM", "Home Assistant", "Kameras", "Plugins", "Info"]
+    PAGES = ["Allgemein", "Gerät", "Überwachung", "Dante DDM", "Home Assistant", "Plugins", "Info"]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,7 +88,6 @@ class PreferencesWindow(QDialog):
         self._stack.addWidget(self._monitor_page())
         self._stack.addWidget(self._dante_page())
         self._stack.addWidget(self._ha_page())
-        self._stack.addWidget(self._cam_page())
         self._stack.addWidget(self._plugins_page())
         self._stack.addWidget(self._info_page())
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
@@ -632,71 +631,6 @@ class PreferencesWindow(QDialog):
                 self._bridge.done.emit("ha", False, f"Fehler: {str(e)[:80]}")
         threading.Thread(target=work, daemon=True).start()
 
-    # ── Kameras (OBSBOT Tail 2) ────────────────────────────────────────────────
-
-    def _cam_page(self):
-        import keychain, tailcam
-        page, lay = _page("Kameras",
-                          "Für die Einricht-Seiten der OBSBOT Tail 2: Adresse je Kamera und das gemeinsame "
-                          "Passwort der Kamera-Weboberfläche.")
-        grp = QGroupBox("Zugang")
-        fl = _form(grp)
-        hosts = cfg.get().get("tailcams") or {}
-        self._cam_hosts = {}
-        for name in ("Tail 1", "Tail 2", "Tail 3"):
-            edit = QLineEdit(hosts.get(name, ""))
-            edit.setPlaceholderText("IP-Adresse der Kamera")
-            edit.editingFinished.connect(self._save_cams)
-            self._cam_hosts[name] = edit
-            fl.addRow(f"{name}:", edit)
-        self._cam_password = QLineEdit(keychain.get_secret(tailcam.SECRET))
-        self._cam_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self._cam_password.editingFinished.connect(self._save_cams)
-        fl.addRow("Passwort:", self._cam_password)
-        hint = QLabel("Das Passwort liegt im macOS-Schlüsselbund (Eintrag „DeckPad“), nicht in der "
-                      "Konfiguration.")
-        hint.setObjectName("Hint")
-        hint.setWordWrap(True)
-        fl.addRow("", hint)
-        lay.addWidget(grp)
-
-        import talentpreview
-        live = QGroupBox("Live-Bild auf den Kameratasten (Talent)")
-        fl2 = _form(live)
-        self._live_on = QCheckBox("Vorschaubild des Talent auf den Tasten zeigen (1 Bild je Sekunde)")
-        self._live_on.setChecked(talentpreview.enabled())
-        self._live_on.toggled.connect(talentpreview.set_enabled)
-        fl2.addRow("", self._live_on)
-        self._talent_password = QLineEdit(keychain.get_secret(talentpreview.SECRET))
-        self._talent_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self._talent_password.editingFinished.connect(self._save_talent)
-        fl2.addRow("Talent-Passwort:", self._talent_password)
-        hint2 = QLabel("Benutzer „Admin“. Lässt sich auch am Deckpad mit der Taste „Live-Bild“ schalten.")
-        hint2.setObjectName("Hint")
-        hint2.setWordWrap(True)
-        fl2.addRow("", hint2)
-        lay.addWidget(live)
-        lay.addStretch()
-        return page
-
-    def _save_talent(self):
-        import keychain, talentpreview
-        password = self._talent_password.text()
-        if password != keychain.get_secret(talentpreview.SECRET):
-            keychain.set_secret(talentpreview.SECRET, password)
-            talentpreview.reset()
-
-    def _save_cams(self, *_):
-        import keychain, tailcam
-        hosts = {n: e.text().strip() for n, e in self._cam_hosts.items() if e.text().strip()}
-        password = self._cam_password.text()
-        if hosts == (cfg.get().get("tailcams") or {}) and password == keychain.get_secret(tailcam.SECRET):
-            return
-        cfg.get()["tailcams"] = hosts
-        cfg.save()
-        keychain.set_secret(tailcam.SECRET, password)
-        tailcam.reset()
-
     # ── Plugins ────────────────────────────────────────────────────────────────
 
     def _plugins_page(self):
@@ -717,6 +651,11 @@ class PreferencesWindow(QDialog):
             d.setWordWrap(True)
             gl.addWidget(cb)
             gl.addWidget(d)
+            settings = builtin_plugins.settings(pid)
+            if settings is not None:
+                settings.setEnabled(on)
+                cb.toggled.connect(settings.setEnabled)
+                gl.addWidget(settings)
             lay.addWidget(grp)
         items = plugins_loader.plugins()
         if not items:

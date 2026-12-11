@@ -16,7 +16,7 @@ PLUGIN = {
     "name": "OBSBOT Talent und Tail",
     "description": "Bildmischer OBSBOT Talent 2 und Kameras OBSBOT Tail 2: Tasten, Regler und "
                    "Touch-Leiste mit eigenem Editor, die Seitenvorlagen „Talent Kameras“ und "
-                   "„Kamera einrichten“ und die Einstellseite „Kameras“.",
+                   "„Kamera einrichten“.",
     "entry": "OBSBOT-Kamera …",
     "default": True,
     "types": ("talent", "tailcam"),

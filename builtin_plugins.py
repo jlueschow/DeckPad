@@ -66,6 +66,14 @@ def editor(pid: str, kind: str, data: dict, parent=None):
     raise KeyError(pid)
 
 
+def settings(pid: str, parent=None):
+    """Einstellungs-Widget des Plugins für die Seite „Plugins“, oder None."""
+    if pid == "obsbot":
+        from app.obsbot_settings import ObsbotSettings
+        return ObsbotSettings(parent)
+    return None
+
+
 def listing() -> list:
     """[(id, Name, Beschreibung, eingeschaltet)]"""
     return [(pid, m.PLUGIN["name"], m.PLUGIN["description"], enabled(pid)) for pid, m in PLUGINS.items()]
