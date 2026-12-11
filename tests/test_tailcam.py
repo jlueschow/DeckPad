@@ -134,6 +134,21 @@ class TailCamTest(unittest.TestCase):
         cams.run({"cmd": "next_cam"})
         self.assertEqual(cams.current, "Tail 1")
 
+    def test_cycle_switches_program_only_without_dante(self):
+        import talent
+        cams, _ = connected()
+        switched = []
+        fake = type("T", (), {"send": lambda self, a, n: switched.append(n) or True, "program": ""})()
+        old = talent.get
+        talent.get = lambda: fake
+        try:
+            cams.run({"cmd": "next_cam"})
+            cams.cams["Tail 1"].via = "talent"
+            cams.run({"cmd": "next_cam"})
+        finally:
+            talent.get = old
+        self.assertEqual(switched, ["Tail 3"])
+
 
 if __name__ == "__main__":
     unittest.main()

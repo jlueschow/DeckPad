@@ -312,6 +312,12 @@ class TailCams:
                 self.current = names[(names.index(self.current) + 1) % len(names)] \
                     if self.current in names else names[0]
                 log(f"tailcam ▶ Seite zeigt jetzt {self.current}")
+                if any(c.via == "talent" for c in self.cams.values()):
+                    # Ohne Dante-Netz erreicht der Talent nur die Kamera auf Sendung: mitschalten
+                    import talent
+                    if talent.get().send("/scene/switchByName", self.current):
+                        talent.get().program = self.current
+                        log(f"tailcam ▶ {self.current} auf Sendung geschaltet (ohne Dante-Netz)")
             return
         cam = self.cams.get(name)
         if cmd == "value_next":
