@@ -231,7 +231,9 @@ class TailCams:
     def _poll(self, cam: Camera):
         if any(name == cam.name for name, _ in self._dirty):
             return
-        if cam.via == "talent" and time.monotonic() - cam.direct_tried < VIA_TALENT_RETRY:
+        # Ist der direkte Weg schon für eine Kamera gescheitert, gilt das für alle: nicht erneut warten
+        last_fail = max((c.direct_tried for c in self.cams.values() if c.via == "talent"), default=0.0)
+        if last_fail and time.monotonic() - last_fail < VIA_TALENT_RETRY:
             self._refresh_via_talent(cam)
             return
         cam.direct_tried = time.monotonic()
@@ -267,6 +269,7 @@ class TailCams:
         if cam.via != "talent" or cam.problem:
             log(f"tailcam ✓ {cam.name} über den Talent (direkt nicht erreichbar)")
         cam.via, cam.problem = "talent", ""
+        cam.direct_tried = cam.direct_tried or time.monotonic()
 
     def _talent_job(self, cam: Camera, steps):
         def job(c):
@@ -312,12 +315,21 @@ class TailCams:
                 self.current = names[(names.index(self.current) + 1) % len(names)] \
                     if self.current in names else names[0]
                 log(f"tailcam ▶ Seite zeigt jetzt {self.current}")
+                self._active = {self.current: time.monotonic()}   # nur noch die neue Kamera abfragen
                 if any(c.via == "talent" for c in self.cams.values()):
                     # Ohne Dante-Netz erreicht der Talent nur die Kamera auf Sendung: mitschalten
                     import talent
                     if talent.get().send("/scene/switchByName", self.current):
                         talent.get().program = self.current
                         log(f"tailcam ▶ {self.current} auf Sendung geschaltet (ohne Dante-Netz)")
+                    new = self.cams[self.current]
+                    if new.via != "talent" or new.problem:
+                        new.via, new.problem, new.status, new.image = "talent", "", {}, {}
+
+                    def fresh(c):
+                        time.sleep(0.8)            # dem Talent Zeit zum Umschalten geben
+                        self._refresh_via_talent(c)
+                    self._submit(self.current, fresh)
             return
         cam = self.cams.get(name)
         if cmd == "value_next":

@@ -149,6 +149,35 @@ class TailCamTest(unittest.TestCase):
             talent.get = old
         self.assertEqual(switched, ["Tail 3"])
 
+    def test_new_camera_is_ready_right_after_cycling_without_dante(self):
+        import talent
+        cams, _ = connected()
+        for c in cams.cams.values():
+            c.via, c.image, c.direct_tried = "talent", {}, time.monotonic()
+        cams.cams["Tail 2"].problem = "verbinde …"
+        fake = type("T", (), {"send": lambda self, a, n: True, "program": "", "online": True})()
+        old = talent.get
+        talent.get = lambda: fake
+        try:
+            cams.run({"cmd": "next_cam"})
+            self.assertEqual(cams.cams["Tail 2"].problem, "")
+            calls = []
+            cams._talent_select = lambda c: (lambda path, body=None: calls.append(path) or {"status": 0})
+            cams.run({"cmd": "tempo"})
+            drain(cams)
+        finally:
+            talent.get = old
+        self.assertIn("/mwapi/ptz/obsbot-track-speed", calls)
+
+    def test_direct_failure_skips_direct_for_other_cameras(self):
+        cams, _ = connected()
+        cams.cams["Tail 1"].via, cams.cams["Tail 1"].direct_tried = "talent", time.monotonic()
+        tried = []
+        cams.cams["Tail 2"].refresh = lambda: tried.append("direkt")
+        cams._refresh_via_talent = lambda c: tried.append("talent")
+        cams._poll(cams.cams["Tail 2"])
+        self.assertEqual(tried, ["talent"])
+
 
 if __name__ == "__main__":
     unittest.main()
