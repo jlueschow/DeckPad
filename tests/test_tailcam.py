@@ -178,6 +178,15 @@ class TailCamTest(unittest.TestCase):
         cams._poll(cams.cams["Tail 2"])
         self.assertEqual(tried, ["talent"])
 
+    def test_battery_shows_charging_state(self):
+        self.assertEqual(tailcam.battery_hint({"battery_cap": 33, "is_charge": True})[0], "lädt")
+        self.assertEqual(tailcam.battery_hint({"battery_cap": 33, "is_poe_attached": True})[0], "PoE")
+        hint = tailcam.battery_hint({"battery_cap": 10})
+        self.assertEqual((hint[0], hint[2]), ("lädt nicht", (255, 69, 58)))
+        cams, _ = connected()
+        cams.cams["Tail 1"].status["device_status"] = {"battery_cap": 33, "is_charge": True}
+        self.assertEqual(cams.strip("Tail 1", "battery")[3], "lädt")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -565,11 +565,22 @@ class TailCams:
             level = int(img.get("screen", {}).get(VALUES[self.value_index][0], 0))
             manual = img.get("screen", {}).get("mode") == STYLE_MANUAL
             return title, str(level), _clamp(level / 100, 0.0, 1.0), "", (), white if manual else grey
-        cap = (cam.status.get("device_status") or {}).get("battery_cap")
+        dev = cam.status.get("device_status") or {}
+        cap = dev.get("battery_cap")
         if cap is None:
             return title, "–", 1.0, "", (), grey
-        color = red if cap < 20 else orange if cap < 40 else green
-        return title, f"{cap} %", cap / 100, "", (), color
+        return (title, f"{cap}\u00a0%", cap / 100) + battery_hint(dev)
+
+
+def battery_hint(dev: dict):
+    """(Zusatz, Verlauf, Farbe) der Akkuanzeige: lädt / PoE / lädt nicht."""
+    cap = dev.get("battery_cap") or 0
+    if dev.get("is_charge"):
+        return "lädt", (), (48, 209, 88)
+    if dev.get("is_poe_attached"):
+        return "PoE", (), (48, 209, 88)
+    color = (255, 69, 58) if cap < 20 else (255, 159, 10) if cap < 40 else (48, 209, 88)
+    return "lädt nicht", (), color
 
 
 _instance = None
