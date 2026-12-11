@@ -100,6 +100,34 @@ def _type_index(items: list, key: str, default: int = 0) -> int:
     return default
 
 
+_KEEP = "__keep__:"
+_KEEP_TEXT = ("Diese Einstellung gehört zu einem ausgeschalteten Plugin oder zu einer neueren "
+              "DeckPad-Version. Sie bleibt beim Speichern unverändert.")
+
+
+def _extra_types(known: list, current, plugins: bool = True) -> list:
+    """Zusätzliche Typ-Einträge hinter der festen Liste: eingeschaltete Plugins und ein
+    unbekannter vorhandener Typ, der unverändert erhalten bleiben soll."""
+    import builtin_plugins
+    extra = list(builtin_plugins.entries()) if plugins else []
+    if current and current != "none" and current not in {k for k, _ in known}:
+        extra.append((_KEEP + current, f"Unverändert lassen ({current})"))
+    return extra
+
+
+def _combo_key(types: list, key) -> str:
+    """Schlüssel in der Typ-Liste; ein unbekannter Typ steht als „unverändert lassen“ darin."""
+    key = key or "none"
+    return key if key in {k for k, _ in types} else _KEEP + key
+
+
+def _add_extra_pages(stack, extra: list):
+    from app.action_widgets import InfoPage
+    for key, _ in extra:
+        stack.addWidget(InfoPage(_KEEP_TEXT if key.startswith(_KEEP) else
+                                 "Öffnet den Editor des Plugins mit Auswahllisten."))
+
+
 # ── _DanteDeviceLoader ────────────────────────────────────────────────────────
 
 class _DanteDeviceLoader(QThread):
@@ -300,7 +328,9 @@ class ButtonEditorDialog(QDialog):
         action_type_row = QHBoxLayout()
         action_type_row.addWidget(QLabel("Typ:"))
         self._action_combo = QComboBox()
-        for key, name in ACTION_TYPES:
+        self._action_extra = _extra_types(ACTION_TYPES, (self._data.get("action") or {}).get("type"))
+        self._types = list(ACTION_TYPES) + self._action_extra
+        for key, name in self._types:
             self._action_combo.addItem(name, key)
         self._action_combo.currentIndexChanged.connect(self._on_action_type_changed)
         action_type_row.addWidget(self._action_combo)
@@ -477,6 +507,7 @@ class ButtonEditorDialog(QDialog):
         }
         for key in _NEW_ACTION_PAGES:
             self._action_stack.insertWidget(self._action_stack.count() - 1, new_pages[key])
+        _add_extra_pages(self._action_stack, self._action_extra)
 
         ga.addWidget(self._action_stack)
         content.addWidget(grp_action)
@@ -489,7 +520,10 @@ class ButtonEditorDialog(QDialog):
         type_row = QHBoxLayout()
         type_row.addWidget(QLabel("Typ:"))
         self._icon_type_combo = QComboBox()
-        for key, name in ICON_TYPES:
+        self._icon_extra = _extra_types(ICON_TYPES, (self._data.get("icon") or {}).get("type"),
+                                        plugins=False)
+        self._icon_types = list(ICON_TYPES) + self._icon_extra
+        for key, name in self._icon_types:
             self._icon_type_combo.addItem(name, key)
         self._icon_type_combo.currentIndexChanged.connect(self._on_icon_type_changed)
         type_row.addWidget(self._icon_type_combo)
@@ -584,6 +618,7 @@ class ButtonEditorDialog(QDialog):
         self._monitor_icon_ed = MonitorIconEditor()
         self._monitor_icon_ed.changed.connect(self._update_preview)
         self._icon_stack.addWidget(self._monitor_icon_ed)
+        _add_extra_pages(self._icon_stack, self._icon_extra)
 
         gi.addWidget(self._icon_stack)
         content.addWidget(grp_icon)
@@ -668,7 +703,8 @@ class ButtonEditorDialog(QDialog):
 
             icon = self._data.get("icon") or {}
             itype = icon.get("type", "text")
-            self._icon_type_combo.setCurrentIndex(_type_index(ICON_TYPES, itype))
+            self._icon_type_combo.setCurrentIndex(
+                _type_index(self._icon_types, _combo_key(self._icon_types, itype)))
 
             if itype == "emoji":
                 self._emoji_edit.setText(icon.get("emoji", ""))
@@ -716,7 +752,7 @@ class ButtonEditorDialog(QDialog):
                     routes = []
                 self._dante_pending = {"routes": routes}
 
-            self._action_combo.setCurrentIndex(_type_index(ACTION_TYPES, atype))
+            self._action_combo.setCurrentIndex(_type_index(self._types, _combo_key(self._types, atype)))
             # ↑ feuert _on_action_type_changed → startet Loader falls dante_route
 
             self._act_app_name.setText(action.get("name", ""))
@@ -740,10 +776,14 @@ class ButtonEditorDialog(QDialog):
         self._update_preview()
 
     def _on_action_type_changed(self, idx):
-        prev_akey = ACTION_TYPES[self._action_stack.currentIndex()][0] \
-            if 0 <= self._action_stack.currentIndex() < len(ACTION_TYPES) else ""
+        prev_akey = self._types[self._action_stack.currentIndex()][0] \
+            if 0 <= self._action_stack.currentIndex() < len(self._types) else ""
         self._action_stack.setCurrentIndex(idx)
-        akey = ACTION_TYPES[idx][0]
+        akey = self._types[idx][0]
+        if akey.startswith("plugin:") and not self._loading:
+            from app.editors import request_switch
+            request_switch(self, akey[7:], {"index": self._data.get("index", 1)})
+            return
 
         # Bei "App öffnen": automatisch App-Browser öffnen — aber nicht beim Laden
         if not self._loading and akey == "open_app":
@@ -1058,7 +1098,7 @@ class ButtonEditorDialog(QDialog):
         Setzt Icon-Typ auf 'App-Icon' und den Pfad.
         Kann vom Benutzer danach im Icon-Bereich manuell überschrieben werden.
         """
-        app_icon_idx = _type_index(ICON_TYPES, "app")
+        app_icon_idx = _type_index(self._icon_types, "app")
         # Signals kurz blockieren damit nicht _update_preview doppelt feuert
         self._icon_type_combo.blockSignals(True)
         self._icon_type_combo.setCurrentIndex(app_icon_idx)
@@ -1132,6 +1172,8 @@ class ButtonEditorDialog(QDialog):
             data["icon"] = {"type": "dante_status"}
         elif itype_key == "monitor":
             data["icon"] = self._monitor_icon_ed.data()
+        elif str(itype_key).startswith(_KEEP):
+            data["icon"] = copy.deepcopy(self._original.get("icon"))
         else:
             data["icon"] = {"type": "text"}
 
@@ -1181,6 +1223,8 @@ class ButtonEditorDialog(QDialog):
             data["action"] = self._dclear_ed.data()
         elif atype_key == "monitor_check":
             data["action"] = self._mcheck_ed.data()
+        elif str(atype_key).startswith(_KEEP):
+            data["action"] = copy.deepcopy(self._original.get("action"))
         else:
             data["action"] = None
 
@@ -1280,7 +1324,7 @@ class ButtonEditorDialog(QDialog):
             # Aktion
             action = btn.get("action") or {}
             atype = action.get("type", "none")
-            self._action_combo.setCurrentIndex(_type_index(ACTION_TYPES, atype))
+            self._action_combo.setCurrentIndex(_type_index(self._types, atype))
             if atype == "open_app":
                 self._act_app_name.setText(action.get("name", ""))
                 self._act_app_path.setText(action.get("path", "") or "")
@@ -1310,7 +1354,7 @@ class ButtonEditorDialog(QDialog):
             # Icon
             icon = btn.get("icon") or {}
             itype = icon.get("type", "text")
-            self._icon_type_combo.setCurrentIndex(_type_index(ICON_TYPES, itype))
+            self._icon_type_combo.setCurrentIndex(_type_index(self._icon_types, itype))
             if itype == "emoji":
                 self._emoji_edit.setText(icon.get("emoji", ""))
                 bg = icon.get("bg", [30, 30, 40])
@@ -1385,7 +1429,9 @@ class KnobEditorDialog(QDialog):
         type_row = QHBoxLayout()
         type_row.addWidget(QLabel("Typ:"))
         self._action_combo = QComboBox()
-        for key, name in KNOB_ACTION_TYPES:
+        self._kextra = _extra_types(KNOB_ACTION_TYPES, (self._data.get("action") or {}).get("type"))
+        self._ktypes = list(KNOB_ACTION_TYPES) + self._kextra
+        for key, name in self._ktypes:
             self._action_combo.addItem(name, key)
         self._action_combo.currentIndexChanged.connect(self._on_action_type_changed)
         type_row.addWidget(self._action_combo)
@@ -1445,6 +1491,7 @@ class KnobEditorDialog(QDialog):
         none_l = QVBoxLayout(none_w)
         none_l.addWidget(QLabel("Dieser Knob hat keine Aktion."))
         self._action_stack.addWidget(none_w)
+        _add_extra_pages(self._action_stack, self._kextra)
 
         ga.addWidget(self._action_stack)
         content.addWidget(grp_action)
@@ -1460,7 +1507,10 @@ class KnobEditorDialog(QDialog):
         press_type_row = QHBoxLayout()
         press_type_row.addWidget(QLabel("Typ:"))
         self._press_combo = QComboBox()
-        for key, name in KNOB_PRESS_ACTION_TYPES:
+        self._pextra = _extra_types(KNOB_PRESS_ACTION_TYPES,
+                                    (self._data.get("press_action") or {}).get("type"), plugins=False)
+        self._ptypes = list(KNOB_PRESS_ACTION_TYPES) + self._pextra
+        for key, name in self._ptypes:
             self._press_combo.addItem(name, key)
         self._press_combo.currentIndexChanged.connect(self._on_press_type_changed)
         press_type_row.addWidget(self._press_combo)
@@ -1520,6 +1570,7 @@ class KnobEditorDialog(QDialog):
         ps_none_l = QVBoxLayout(ps_none)
         ps_none_l.addWidget(QLabel("Kein Druck-Ereignis konfiguriert."))
         self._press_stack.addWidget(ps_none)
+        _add_extra_pages(self._press_stack, self._pextra)
 
         gp.addWidget(self._press_stack)
         content.addWidget(grp_press)
@@ -1641,7 +1692,7 @@ class KnobEditorDialog(QDialog):
         """Übernimmt die Aktion eines Bibliotheks-Buttons als Druck-Aktion des Knobs."""
         action = btn.get("action") or {}
         atype = action.get("type", "none")
-        self._press_combo.setCurrentIndex(_type_index(KNOB_PRESS_ACTION_TYPES, atype))
+        self._press_combo.setCurrentIndex(_type_index(self._ptypes, atype))
         if atype == "shortcut":
             self._press_keys.setText(action.get("keys", ""))
         elif atype == "open_app":
@@ -1656,7 +1707,7 @@ class KnobEditorDialog(QDialog):
         self._label_edit.setText(self._data.get("label", ""))
         action = self._data.get("action") or {}
         atype = action.get("type", "none") if action else "none"
-        self._action_combo.setCurrentIndex(_type_index(KNOB_ACTION_TYPES, atype))
+        self._action_combo.setCurrentIndex(_type_index(self._ktypes, _combo_key(self._ktypes, atype)))
         self._key_cw.setText(action.get("key_cw", ""))
         self._key_ccw.setText(action.get("key_ccw", ""))
         # Scroll-Felder
@@ -1667,7 +1718,7 @@ class KnobEditorDialog(QDialog):
         # Druck-Aktion laden
         press_action = self._data.get("press_action") or {}
         pa_type = press_action.get("type", "none") if press_action else "none"
-        self._press_combo.setCurrentIndex(_type_index(KNOB_PRESS_ACTION_TYPES, pa_type))
+        self._press_combo.setCurrentIndex(_type_index(self._ptypes, _combo_key(self._ptypes, pa_type)))
         self._press_keys.setText(press_action.get("keys", ""))
         # open_app: Pfad bevorzugen, sonst Name anzeigen
         app_display = press_action.get("path") or press_action.get("name", "")
@@ -1677,6 +1728,10 @@ class KnobEditorDialog(QDialog):
 
     def _on_action_type_changed(self, idx):
         self._action_stack.setCurrentIndex(idx)
+        key = self._ktypes[idx][0] if 0 <= idx < len(self._ktypes) else ""
+        if key.startswith("plugin:") and self.isVisible():
+            from app.editors import request_switch
+            request_switch(self, key[7:], {"index": self._data.get("index", 1)})
 
     def _on_press_type_changed(self, idx):
         self._press_stack.setCurrentIndex(idx)
@@ -1701,6 +1756,8 @@ class KnobEditorDialog(QDialog):
             }
         elif atype_key == "scene_scroll":
             action = {"type": "scene_scroll"}
+        elif str(atype_key).startswith(_KEEP):
+            action = copy.deepcopy(self._data.get("action"))
         else:
             action = None
 
@@ -1726,6 +1783,8 @@ class KnobEditorDialog(QDialog):
             press_action = {"type": "shell", "command": self._press_shell.text()}
         elif ptype_key in ("scene_prev", "scene_next", "scene_home"):
             press_action = {"type": ptype_key}
+        elif str(ptype_key).startswith(_KEEP):
+            press_action = copy.deepcopy(self._data.get("press_action"))
         else:
             press_action = None
 
@@ -1805,6 +1864,9 @@ class NavButtonEditorDialog(QDialog):
             self._live_combo.addItem("Beschriftung (Text oben)", "")
             for key, name in livedata.kinds():
                 self._live_combo.addItem(name, key)
+            live = self._data.get("live") or ""
+            if live and self._live_combo.findData(live) < 0:
+                self._live_combo.addItem(f"Unverändert lassen ({live})", live)
             gl.addRow("Anzeige:", self._live_combo)
         root.addWidget(grp_label)
 
@@ -1816,7 +1878,10 @@ class NavButtonEditorDialog(QDialog):
         type_row = QHBoxLayout()
         type_row.addWidget(QLabel("Typ:"))
         self._action_combo = QComboBox()
-        for key, name in NAV_ACTION_TYPES:
+        self._nextra = _extra_types(NAV_ACTION_TYPES, (self._data.get("action") or {}).get("type"),
+                                    plugins=nav_id.startswith("strip_"))
+        self._ntypes = list(NAV_ACTION_TYPES) + self._nextra
+        for key, name in self._ntypes:
             self._action_combo.addItem(name, key)
         self._action_combo.currentIndexChanged.connect(self._on_action_type_changed)
         type_row.addWidget(self._action_combo)
@@ -1904,6 +1969,7 @@ class NavButtonEditorDialog(QDialog):
         none_l.setContentsMargins(0, 4, 0, 4)
         none_l.addWidget(QLabel("Dieser Button hat keine Aktion."))
         self._action_stack.addWidget(none_w)
+        _add_extra_pages(self._action_stack, self._nextra)
 
         ga.addWidget(self._action_stack)
         root.addWidget(grp_action)
@@ -1937,7 +2003,7 @@ class NavButtonEditorDialog(QDialog):
             self._live_combo.setCurrentIndex(max(i, 0))
         action = self._data.get("action") or {}
         atype = action.get("type", "none") if action else "none"
-        self._action_combo.setCurrentIndex(_type_index(NAV_ACTION_TYPES, atype))
+        self._action_combo.setCurrentIndex(_type_index(self._ntypes, _combo_key(self._ntypes, atype)))
         # Felder vorbelegen
         if hasattr(self, "_act_app_name"):
             self._act_app_name.setText(action.get("name", ""))
@@ -1951,6 +2017,10 @@ class NavButtonEditorDialog(QDialog):
 
     def _on_action_type_changed(self, idx):
         self._action_stack.setCurrentIndex(idx)
+        key = self._ntypes[idx][0] if 0 <= idx < len(self._ntypes) else ""
+        if key.startswith("plugin:") and self.isVisible():
+            from app.editors import request_switch
+            request_switch(self, key[7:], {k: v for k, v in self._data.items() if k in ("id", "index")})
 
     def _browse_app(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1991,6 +2061,8 @@ class NavButtonEditorDialog(QDialog):
             action = {"type": "shell", "command": self._act_cmd.text()}
         elif atype_key in ("scene_prev", "scene_home", "scene_next"):
             action = {"type": atype_key}
+        elif str(atype_key).startswith(_KEEP):
+            action = copy.deepcopy(self._data.get("action"))
         else:
             action = None
 

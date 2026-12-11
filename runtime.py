@@ -39,7 +39,8 @@ def on_timer_done(cb):
 def dynamic_kind(btn: dict):
     icon = btn.get("icon") or {}
     if icon.get("type") in ("monitor", "talent", "tailcam"):
-        return icon["type"]
+        import builtin_plugins
+        return icon["type"] if builtin_plugins.active(icon["type"]) else None
     atype = (btn.get("action") or {}).get("type")
     return atype if atype in DYNAMIC_ACTIONS else None
 
@@ -194,14 +195,8 @@ def press(btn: dict, k: str, run_action) -> bool:
     """Zustandsbehaftete Taste bedienen. True, wenn erledigt (sonst normale Aktion ausführen)."""
     action = btn.get("action") or {}
     atype = action.get("type")
-    if atype == "tailcam":
-        import tailcam
-        tailcam.get().run(action)
-        return True
-    if atype == "talent":
-        import talent
-        talent.get().run(action)
-        return True
+    if atype in ("talent", "tailcam"):
+        return run_extra(action, run_action)
     if atype == "toggle":
         on = toggles.get(k, False)
         sub = action.get("b" if on else "a")
@@ -239,6 +234,11 @@ def press(btn: dict, k: str, run_action) -> bool:
 def run_extra(action: dict, run_action) -> bool:
     """Neue zustandslose Aktionen. True, wenn atype hier behandelt wurde."""
     atype = action.get("type")
+    if atype in ("talent", "tailcam"):
+        import builtin_plugins
+        if not builtin_plugins.active(atype):
+            log(f"{atype} ✗ Plugin OBSBOT ist ausgeschaltet")
+            return True
     if atype == "talent":
         import talent
         talent.get().run(action)

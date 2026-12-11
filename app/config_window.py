@@ -284,15 +284,11 @@ class _Inspector(QFrame):
         self._ctx = None
         self._empty.show()
 
-    def edit(self, kind: str, index, data: dict, title: str):
+    def edit(self, kind: str, index, data: dict, title: str, force=None):
+        from app import editors
         self.clear()
         self._ctx = (kind, index, copy.deepcopy(data), title)
-        if kind == "button":
-            dlg = ButtonEditorDialog(data, None)
-        elif kind == "knob":
-            dlg = KnobEditorDialog(data, None)
-        else:
-            dlg = NavButtonEditorDialog(data, None)
+        dlg = editors.make(kind, data, None, force)
         # Als eingebettetes Widget statt Dialog
         dlg._fit_to_content = lambda: None
         dlg._set_wide_layout = lambda wide: None
@@ -357,6 +353,12 @@ class _Inspector(QFrame):
             return
         kind, index, original, title = self._ctx
         data = getattr(self._editor, "result_data", None)
+        from app.editors import SWITCH
+        if result == SWITCH:              # anderer Editor (Plugin ↔ allgemein); gespeichert wird erst dort
+            target, start = self._editor.switch_to, self._editor.switch_data
+            self.edit(kind, index, start, title, force=target)
+            self._ctx = (kind, index, original, title)    # Zurücksetzen führt zum alten Stand
+            return
         if result == QDialog.DialogCode.Accepted and data is not None:
             self.applied.emit(kind, index, data)   # baut den Editor mit dem neuen Stand neu auf
         else:

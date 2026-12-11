@@ -669,6 +669,10 @@ _STRIP_ACTION_NAMES = {
 def strip_content(zone: dict):
     """Inhalt einer Zone fürs Bild: Live-Wert (Tupel) oder Beschriftung (Text)."""
     kind = zone.get("live")
+    if kind and kind.startswith(("tailcam:", "talent_")):
+        import builtin_plugins
+        if not builtin_plugins.active(kind.split(":")[0].split("_")[0]):
+            return strip_label(zone)
     if kind and kind.startswith("tailcam:"):
         import tailcam
         _, what, name = kind.split(":", 2)
@@ -801,6 +805,10 @@ def _run_knob_action(action: dict, direction: int):
         return
     atype = action.get("type")
     log(f"KNOB_ACTION ▶ type={atype!r}  dir={direction:+d}")
+    if atype in ("talent", "tailcam"):
+        import builtin_plugins
+        if not builtin_plugins.active(atype):
+            return
     if atype == "tailcam":
         import tailcam
         tailcam.get().turn(action.get("cam", ""), action.get("axis", "ev"), direction)

@@ -54,6 +54,7 @@ a = Analysis(
         "app.menu_bar",
         "livedata", "psutil",
         "talent", "talentpreview", "tailcam",
+        "builtin_plugins", "obsbot_plugin", "app.editors", "app.obsbot_editor",
         "app.config_window",
         "app.hid_thread",
         "app.button_editor",

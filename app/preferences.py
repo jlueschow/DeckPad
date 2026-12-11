@@ -701,9 +701,23 @@ class PreferencesWindow(QDialog):
 
     def _plugins_page(self):
         import plugins_loader
+        import builtin_plugins
         page, lay = _page("Plugins",
-                          "Private Erweiterungen aus dem Ordner „plugins“ in den DeckPad-Nutzerdaten. "
-                          "Sie sind nicht Teil des öffentlichen Quellcodes und standardmäßig aus.")
+                          "Eingebaute Plugins gehören zu DeckPad und lassen sich hier abschalten. "
+                          "Private Plugins kommen aus dem Ordner „plugins“ in den DeckPad-Nutzerdaten, "
+                          "sind nicht Teil des öffentlichen Quellcodes und standardmäßig aus.")
+        for pid, name, desc, on in builtin_plugins.listing():
+            grp = QGroupBox(f"{name} (eingebaut)")
+            gl = QVBoxLayout(grp)
+            gl.setContentsMargins(16, 16, 16, 16)
+            cb = QCheckBox("Eingeschaltet")
+            cb.setChecked(on)
+            cb.toggled.connect(lambda checked, p=pid: builtin_plugins.set_enabled(p, checked))
+            d = QLabel(desc + " Ausgeschaltet bleiben vorhandene Tasten gespeichert, tun aber nichts.")
+            d.setWordWrap(True)
+            gl.addWidget(cb)
+            gl.addWidget(d)
+            lay.addWidget(grp)
         items = plugins_loader.plugins()
         if not items:
             empty = QLabel("Keine Plugins gefunden.")

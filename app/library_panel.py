@@ -18,7 +18,7 @@ from PySide6.QtGui import QFont, QPixmap, QAction
 
 from config.config_manager import cfg, PAGES_DIR
 from app.scene_widget import SceneWidget, _icon_to_pixmap
-from app.button_editor import ButtonEditorDialog, KnobEditorDialog, NavButtonEditorDialog
+from app import editors
 from app.styles import C
 
 
@@ -180,7 +180,9 @@ class PageLibraryPanel(QWidget):
 
     def reload(self):
         """Lädt alle Vorlagen neu (Dateisystem → Combo-Box → SceneWidget)."""
-        self._pages = cfg.load_all_pages()
+        import builtin_plugins
+        hidden = builtin_plugins.hidden_pages()
+        self._pages = [p for p in cfg.load_all_pages() if p.get("id") not in hidden]
 
         self._combo.blockSignals(True)
         prev_id = self._combo.currentData()   # aktuelle Auswahl merken
@@ -250,31 +252,31 @@ class PageLibraryPanel(QWidget):
     # ── Button / Knob / Nav bearbeiten ─────────────────────────────────────────
 
     def _edit_button(self, btn_index: int, btn_data: dict):
-        dlg = ButtonEditorDialog(btn_data, self)
-        if dlg.exec() and dlg.result_data:
+        result = editors.run("button", btn_data, self)
+        if result:
             for i, b in enumerate(self._current_page.get("buttons", [])):
                 if b["index"] == btn_index:
-                    self._current_page["buttons"][i] = dlg.result_data
+                    self._current_page["buttons"][i] = result
                     break
             if self._scene_widget:
                 self._scene_widget.refresh_scene(self._current_page)
 
     def _edit_knob(self, knob_index: int, knob_data: dict):
-        dlg = KnobEditorDialog(knob_data, self)
-        if dlg.exec() and dlg.result_data:
+        result = editors.run("knob", knob_data, self)
+        if result:
             for i, k in enumerate(self._current_page.get("knobs", [])):
                 if k["index"] == knob_index:
-                    self._current_page["knobs"][i] = dlg.result_data
+                    self._current_page["knobs"][i] = result
                     break
             if self._scene_widget:
                 self._scene_widget.refresh_scene(self._current_page)
 
     def _edit_nav_button(self, nav_id: str, nav_data: dict):
-        dlg = NavButtonEditorDialog(nav_data, self)
-        if dlg.exec() and dlg.result_data:
+        result = editors.run("nav", nav_data, self)
+        if result:
             for i, nb in enumerate(self._current_page.get("nav_buttons", [])):
                 if nb["id"] == nav_id:
-                    self._current_page["nav_buttons"][i] = dlg.result_data
+                    self._current_page["nav_buttons"][i] = result
                     break
             if self._scene_widget:
                 self._scene_widget.refresh_scene(self._current_page)
@@ -469,10 +471,8 @@ class ButtonLibraryPanel(QWidget):
     def _create_new_button(self):
         """Öffnet den Editor mit einer leeren Vorlage."""
         blank = {"index": 0, "label": "", "icon": None, "action": None}
-        dlg = ButtonEditorDialog(blank, self)
-        dlg.setWindowTitle("Neuer Button")
-        if dlg.exec() and dlg.result_data:
-            result = dlg.result_data
+        result = editors.run("button", blank, self)
+        if result:
             lib_btn = {
                 "label":  result.get("label", ""),
                 "icon":   result.get("icon"),
@@ -489,10 +489,8 @@ class ButtonLibraryPanel(QWidget):
             "icon":   btn.get("icon"),
             "action": btn.get("action"),
         }
-        dlg = ButtonEditorDialog(edit_data, self)
-        dlg.setWindowTitle(f"Button bearbeiten — {btn.get('label', '')}")
-        if dlg.exec() and dlg.result_data:
-            result = dlg.result_data
+        result = editors.run("button", edit_data, self)
+        if result:
             updated = {
                 "id":     btn["id"],
                 "label":  result.get("label", ""),

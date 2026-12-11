@@ -70,6 +70,14 @@ class MiniActionEditor(QWidget):
         action = action or {}
         k = action.get("type", "none")
         i = self._type.findData(k)
+        if i < 0 and k != "none":
+            # Unbekannter Typ (Plugin, Seitenwechsel …): unverändert behalten statt verwerfen
+            self._kept = dict(action)
+            i = self._type.findData("__keep__")
+            if i < 0:
+                self._type.addItem("", "__keep__")
+                i = self._type.count() - 1
+            self._type.setItemText(i, f"Unverändert lassen ({k})")
         self._type.setCurrentIndex(max(i, 0))
         pk = _PARAM_KEY.get(k)
         self._param.setText(str(action.get(pk, "")) if pk else "")
@@ -79,6 +87,8 @@ class MiniActionEditor(QWidget):
         k = self._type.currentData()
         if k == "none":
             return None
+        if k == "__keep__":
+            return dict(getattr(self, "_kept", None) or {}) or None
         a = {"type": k}
         pk = _PARAM_KEY.get(k)
         if pk:
