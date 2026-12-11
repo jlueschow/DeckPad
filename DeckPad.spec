@@ -40,6 +40,10 @@ a = Analysis(
         ("data/library/pages/logic_pro_transport.json", "data/library/pages"),
         ("data/library/pages/logic_pro_files.json",     "data/library/pages"),
         ("data/library/pages/systemmonitor.json",       "data/library/pages"),
+        ("data/library/pages/talent_cameras.json", "data/library/pages"),
+        ("data/library/pages/tail1_setup.json", "data/library/pages"),
+        ("data/library/pages/tail2_setup.json", "data/library/pages"),
+        ("data/library/pages/tail3_setup.json", "data/library/pages"),
         # Statuszeile für Claude Code (liefert die Kontingente in Prozent)
         ("tools/claude_limits_statusline.py",           "tools"),
         # SF-Symbol-Icons für Bibliotheks-Buttons
@@ -51,6 +55,7 @@ a = Analysis(
         # Eigene Module (lazy imports via menu_bar._start_hid etc.)
         "app.menu_bar",
         "livedata", "psutil",
+        "talent", "talentpreview", "tailcam",
         "app.config_window",
         "app.hid_thread",
         "app.button_editor",

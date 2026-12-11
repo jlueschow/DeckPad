@@ -27,6 +27,8 @@ data/library/pages/*
 !data/library/pages/logic_pro_transport.json
 !data/library/pages/logic_pro_files.json
 !data/library/pages/systemmonitor.json
+!data/library/pages/talent_cameras.json
+!data/library/pages/tail?_setup.json
 
 # Lokal generierte Icons (SF Symbols, urheberrechtlich geschützt — nicht einzuchecken)
 # Werden beim ersten App-Start automatisch generiert (create_library_icons.py).

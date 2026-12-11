@@ -371,6 +371,8 @@ class DeviceSession(QObject):
             if self._dyn_sig.get(btn["index"]) != sig:
                 self._dyn_sig[btn["index"]] = sig
                 changed.append((btn, k))
+        if any(str(z.get("live", "")).startswith(("talent_", "tailcam:")) for z in scenes[si].get("strip", [])):
+            self._update_live_strip()      # Talent-Anzeigen sekündlich statt alle 2 s
         if not changed:
             return
         try:
@@ -387,12 +389,17 @@ class DeviceSession(QObject):
     def current_scene(self) -> int:
         return self._current_scene
 
-    def _navigate(self, atype: str) -> bool:
+    def _navigate(self, atype: str, name: str = "") -> bool:
         """Führt scene_prev / scene_home / scene_next aus. True, wenn atype ein Szenenwechsel war."""
         n = len((self._config or {}).get("scenes", []))
-        if n == 0 or atype not in ("scene_prev", "scene_home", "scene_next"):
+        if n == 0 or atype not in ("scene_prev", "scene_home", "scene_next", "scene_goto"):
             return False
-        if atype == "scene_prev":
+        if atype == "scene_goto":
+            index = next((i for i, s in enumerate(self._config["scenes"]) if s.get("name") == name), None)
+            if index is None:
+                return False
+            self._current_scene = index
+        elif atype == "scene_prev":
             self._current_scene = (self._current_scene - 1) % n
         elif atype == "scene_home":
             self._current_scene = 0
@@ -425,7 +432,7 @@ class DeviceSession(QObject):
         if not item:
             return False
         action = item.get("press_action") if kind == "knobs" else item.get("action")
-        return bool(action) and self._navigate(action.get("type", ""))
+        return bool(action) and self._navigate(action.get("type", ""), action.get("name", ""))
 
     # ── Async Icon-Rendering ───────────────────────────────────────────────────
 
@@ -662,6 +669,14 @@ _STRIP_ACTION_NAMES = {
 def strip_content(zone: dict):
     """Inhalt einer Zone fürs Bild: Live-Wert (Tupel) oder Beschriftung (Text)."""
     kind = zone.get("live")
+    if kind and kind.startswith("tailcam:"):
+        import tailcam
+        _, what, name = kind.split(":", 2)
+        return tailcam.get().strip(name, what)
+    if kind and kind.startswith("talent_"):
+        import talent
+        talent.get().poll()
+        return talent.get().strip(kind)
     if kind:
         try:
             import livedata
@@ -786,7 +801,13 @@ def _run_knob_action(action: dict, direction: int):
         return
     atype = action.get("type")
     log(f"KNOB_ACTION ▶ type={atype!r}  dir={direction:+d}")
-    if atype == "volume":
+    if atype == "tailcam":
+        import tailcam
+        tailcam.get().turn(action.get("cam", ""), action.get("axis", "ev"), direction)
+    elif atype == "talent":
+        import talent
+        talent.get().turn(action.get("axis", "pan"), direction)
+    elif atype == "volume":
         actions.MediaVolumeKnob().turn(direction)
     elif atype == "brightness":
         actions.MediaBrightnessKnob().turn(direction)

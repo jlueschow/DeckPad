@@ -1,0 +1,234 @@
+{
+    "id": "tail3_setup",
+    "name": "Tail 3 einrichten",
+    "description": "Bild- und Tracking-Einstellungen der OBSBOT Tail 2 „Tail 3“ (AKP05)",
+    "buttons": [
+        {
+            "index": 1,
+            "label": "Tail 3",
+            "icon": {
+                "type": "tailcam",
+                "view": "head",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "scene_goto",
+                "name": "Talent Kameras"
+            }
+        },
+        {
+            "index": 2,
+            "label": "Verfolgen",
+            "icon": {
+                "type": "tailcam",
+                "view": "track",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "track"
+            }
+        },
+        {
+            "index": 3,
+            "label": "Folge-Tempo",
+            "icon": {
+                "type": "tailcam",
+                "view": "tempo",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "tempo"
+            }
+        },
+        {
+            "index": 4,
+            "label": "Nur ich",
+            "icon": {
+                "type": "tailcam",
+                "view": "onlyme",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "onlyme"
+            }
+        },
+        {
+            "index": 5,
+            "label": "Fokus",
+            "icon": {
+                "type": "tailcam",
+                "view": "focus",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "focus_auto"
+            },
+            "long_action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "focus_manual"
+            }
+        },
+        {
+            "index": 6,
+            "label": "Belichtung",
+            "icon": {
+                "type": "tailcam",
+                "view": "exposure",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "exposure"
+            }
+        },
+        {
+            "index": 7,
+            "label": "Weißabgl.",
+            "icon": {
+                "type": "tailcam",
+                "view": "balance",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "balance"
+            }
+        },
+        {
+            "index": 8,
+            "label": "Bildstil",
+            "icon": {
+                "type": "tailcam",
+                "view": "style",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "style"
+            }
+        },
+        {
+            "index": 9,
+            "label": "HDR",
+            "icon": {
+                "type": "tailcam",
+                "view": "hdr",
+                "cam": "Tail 3"
+            },
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "hdr"
+            }
+        },
+        {
+            "index": 10,
+            "label": "Angleichen",
+            "icon": {
+                "type": "tailcam",
+                "view": "match",
+                "cam": "Tail 3"
+            },
+            "action": null,
+            "long_action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "match"
+            }
+        }
+    ],
+    "knobs": [
+        {
+            "index": 1,
+            "label": "Belichtung",
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "axis": "ev"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "ev_zero"
+            }
+        },
+        {
+            "index": 2,
+            "label": "Farbtemp.",
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "axis": "kelvin"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "balance_auto"
+            }
+        },
+        {
+            "index": 3,
+            "label": "Bildwert",
+            "action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "axis": "value"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cam": "Tail 3",
+                "cmd": "value_next"
+            }
+        },
+        {
+            "index": 4,
+            "label": "Seiten",
+            "action": {
+                "type": "scene_scroll"
+            },
+            "press_action": null
+        }
+    ],
+    "strip": [
+        {
+            "id": "strip_1",
+            "index": 1,
+            "label": "",
+            "action": null,
+            "live": "tailcam:ev:Tail 3"
+        },
+        {
+            "id": "strip_2",
+            "index": 2,
+            "label": "",
+            "action": null,
+            "live": "tailcam:kelvin:Tail 3"
+        },
+        {
+            "id": "strip_3",
+            "index": 3,
+            "label": "",
+            "action": null,
+            "live": "tailcam:value:Tail 3"
+        },
+        {
+            "id": "strip_4",
+            "index": 4,
+            "label": "",
+            "action": null,
+            "live": "tailcam:battery:Tail 3"
+        }
+    ]
+}

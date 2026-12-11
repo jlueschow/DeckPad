@@ -38,8 +38,8 @@ def on_timer_done(cb):
 
 def dynamic_kind(btn: dict):
     icon = btn.get("icon") or {}
-    if icon.get("type") == "monitor":
-        return "monitor"
+    if icon.get("type") in ("monitor", "talent", "tailcam"):
+        return icon["type"]
     atype = (btn.get("action") or {}).get("type")
     return atype if atype in DYNAMIC_ACTIONS else None
 
@@ -106,6 +106,13 @@ def display(btn: dict, k: str):
     kind = dynamic_kind(btn)
     label = btn.get("label", "")
     action = btn.get("action") or {}
+    if kind == "talent":
+        import talent
+        talent.get().poll()
+        return talent.get().key_state(btn["icon"], label)
+    if kind == "tailcam":
+        import tailcam
+        return tailcam.get().key_state(btn["icon"], label, _on_air(btn["icon"].get("cam", "")))
     if kind == "monitor":
         import monitoring
         title, value, sub, state = monitoring.get().display((btn.get("icon") or {}).get("source", ""))
@@ -138,8 +145,17 @@ def display(btn: dict, k: str):
     return None
 
 
+def _on_air(name: str) -> bool:
+    import talent
+    talent.get().poll()
+    return talent.get().online and talent.get().program == name
+
+
 def signature(btn: dict, k: str):
     d = display(btn, k)
+    if d is not None and dynamic_kind(btn) == "talent":
+        import talent
+        d = d + (talent.preview_for(btn["icon"])[1],)      # neues Vorschaubild = neu zeichnen
     return None if d is None else (d, btn.get("label"))
 
 
@@ -148,6 +164,9 @@ def render(btn: dict, k: str, size: int, rotation: int, for_device: bool = True)
     d = display(btn, k)
     if d is None:
         return None
+    if dynamic_kind(btn) == "talent":
+        import talent
+        return talent.render(btn["icon"], btn.get("label", ""), size, rotation, for_device)
     from icons import make_status_icon
     title, value, sub, state = d
     return make_status_icon(title, value, sub, state, for_device=for_device,
@@ -174,6 +193,14 @@ def press(btn: dict, k: str, run_action) -> bool:
     """Zustandsbehaftete Taste bedienen. True, wenn erledigt (sonst normale Aktion ausführen)."""
     action = btn.get("action") or {}
     atype = action.get("type")
+    if atype == "tailcam":
+        import tailcam
+        tailcam.get().run(action)
+        return True
+    if atype == "talent":
+        import talent
+        talent.get().run(action)
+        return True
     if atype == "toggle":
         on = toggles.get(k, False)
         sub = action.get("b" if on else "a")
@@ -211,6 +238,14 @@ def press(btn: dict, k: str, run_action) -> bool:
 def run_extra(action: dict, run_action) -> bool:
     """Neue zustandslose Aktionen. True, wenn atype hier behandelt wurde."""
     atype = action.get("type")
+    if atype == "talent":
+        import talent
+        talent.get().run(action)
+        return True
+    if atype == "tailcam":
+        import tailcam
+        tailcam.get().run(action)
+        return True
     if atype == "multi":
         _run_multi(action.get("steps") or [], run_action)
         return True
