@@ -27,16 +27,40 @@ def reply(area, payload):
     return talent.encode(f"/status/{area}", json.dumps(payload))
 
 
-def connected():
-    t = talent.Talent(sock=FakeSocket())
-    t.feed(reply("scene", {"sceneList": [{"name": "Tail 3", "isPGM": True}]}), HOST)
+class FakeHTTP:
+    """Steht für die HTTP-Schnittstelle: merkt sich Aufrufe, antwortet mit status 0 oder einem Fehler."""
+    def __init__(self):
+        self.calls, self.answers, self.down = [], {}, False
+
+    def __call__(self, host, path, params):
+        if self.down:
+            raise talent.Unreachable("refused")
+        self.calls.append((path, params))
+        return self.answers.get(path, {"status": 0})
+
+
+def connected(http=None):
+    t = talent.Talent(sock=FakeSocket(), http=http or FakeHTTP(), worker=False)
+    t.feed(reply("scene", {"sceneList": [{"name": "Tail 3", "uuid": "u3", "isPGM": True},
+                                         {"name": "Tail 1", "uuid": "u1"}]}), HOST)
     t.feed(reply("ptzDeviceList", {"deviceList": [
         {"id": "id1", "layerName": "NDI - TAIL 2_7270B4 (Tail 1)"},
         {"id": "id3", "layerName": "NDI - TAIL 2_160F4A (Tail 3)"}]}), HOST)
     return t
 
 
+def drain(t):
+    while not t._jobs.empty():
+        t.execute(t._jobs.get())
+
+
 def commands(t):
+    drain(t)
+    return [path for path, _ in t._http.calls]
+
+
+def osc(t):
+    drain(t)
     return [a for a in t._sock.sent if a != "/status/get"]
 
 
@@ -52,21 +76,22 @@ class TalentTest(unittest.TestCase):
         self.assertEqual(t.device_id("Tail 1"), "id1")
 
     def test_foreign_sender_is_ignored(self):
-        t = talent.Talent(sock=FakeSocket())
+        t = talent.Talent(sock=FakeSocket(), worker=False)
         t.feed(reply("scene", {"sceneList": []}), "10.0.0.9")
         self.assertFalse(t.online)
 
     def test_camera_key_switches_and_selects(self):
         t = connected()
         t.run({"cmd": "camera", "name": "Tail 1"})
-        self.assertEqual(commands(t), ["/scene/switchByName", "/ptz/selectControl"])
+        self.assertEqual(commands(t), ["/V1.0/scene/switchByUUID", "/V1.0/ptz/selectedControl"])
+        self.assertEqual(t._http.calls[0][1], {"uuid": "u1"})
         self.assertEqual(t.program, "Tail 1")
 
     def test_prepare_selects_without_switching(self):
         t = connected()
         t.run({"cmd": "prepare"})
         t.run({"cmd": "camera", "name": "Tail 1"})
-        self.assertEqual(commands(t), ["/ptz/selectControl"])
+        self.assertEqual(commands(t), ["/V1.0/ptz/selectedControl"])
         self.assertEqual((t.program, t.selected), ("Tail 3", "Tail 1"))
         t.run({"cmd": "prepare"})
         self.assertEqual(t.selected, "Tail 3")
@@ -75,20 +100,23 @@ class TalentTest(unittest.TestCase):
         t = connected()
         t.run({"cmd": "camera", "name": "HDMI 1"})
         t.run({"cmd": "preset", "n": 1})
-        self.assertEqual(commands(t), ["/scene/switchByName"])
+        self.assertEqual(commands(t), [])                  # HDMI 1 hat keine Kennung: per OSC
+        self.assertEqual(osc(t), ["/scene/switchByName"])
+        self.assertEqual(t.key_state({"view": "preset", "n": 1}, "Totale")[1:3], ("Fehler", "keine Kamera"))
 
     def test_offline_sends_no_command(self):
-        t = talent.Talent(sock=FakeSocket())
+        t = talent.Talent(sock=FakeSocket(), http=FakeHTTP(), worker=False)
         t.run({"cmd": "ftb"})
-        self.assertEqual(commands(t), [])
+        self.assertEqual((commands(t), osc(t)), ([], []))
+        self.assertEqual(t.key_state({"view": "ftb"}, "Schwarz")[1:3], ("Fehler", "offline"))
 
     def test_knob_moves_then_stops_once(self):
         t = connected()
         t.turn("pan", 1)
         t.turn("pan", 1)
         t._timers["pan"].join(1)
-        self.assertEqual(commands(t), ["/ptz/selectControl", "/ptz/moveRight", "/ptz/moveRight",
-                                       "/ptz/moveStop"])
+        self.assertEqual(commands(t), ["/V1.0/ptz/selectedControl", "/V1.0/ptz/moveRight",
+                                       "/V1.0/ptz/moveRight", "/V1.0/ptz/moveStop"])
 
     def test_prepare_is_visible_on_keys_and_strip(self):
         t = connected()
@@ -105,6 +133,8 @@ class TalentTest(unittest.TestCase):
     def test_store_gives_feedback_on_its_key_only(self):
         t = connected()
         t.run({"cmd": "store", "n": 2})
+        self.assertEqual(t.key_state({"view": "preset", "n": 2}, "Halbnah")[1], "…")
+        drain(t)
         key = t.key_state({"view": "preset", "n": 2}, "Halbnah")
         self.assertEqual((key[1], key[2], key[3]), ("Gemerkt", "für Tail 3", "on"))
         self.assertEqual(t.key_state({"view": "preset", "n": 1}, "Totale")[1], "Totale")
@@ -112,9 +142,53 @@ class TalentTest(unittest.TestCase):
         self.assertEqual(t.key_state({"view": "preset", "n": 2}, "Halbnah")[1], "Halbnah")
 
     def test_store_offline_reports_failure(self):
-        t = talent.Talent(sock=FakeSocket())
+        t = talent.Talent(sock=FakeSocket(), worker=False)
         t.run({"cmd": "store", "n": 1})
         self.assertEqual(t.key_state({"view": "preset", "n": 1}, "Totale")[3], "bad")
+
+    def test_refused_command_shows_on_its_key(self):
+        http = FakeHTTP()
+        http.answers["/V1.0/ptz/goToPreset"] = {"status": 403}
+        t = connected(http)
+        t.run({"cmd": "preset", "n": 3})
+        drain(t)
+        self.assertEqual(t.key_state({"view": "preset", "n": 3}, "Nah")[1:], ("Fehler", "abgelehnt", "bad"))
+        self.assertEqual(t.key_state({"view": "preset", "n": 1}, "Totale")[1], "Totale")
+        t.failed = t.failed[:2] + (t.failed[2] - talent.FAILED_FOR,)
+        self.assertEqual(t.key_state({"view": "preset", "n": 3}, "Nah")[1], "Nah")
+
+    def test_failed_switch_keeps_program(self):
+        http = FakeHTTP()
+        http.answers["/V1.0/scene/switchByUUID"] = {"status": 403}
+        t = connected(http)
+        t.run({"cmd": "camera", "name": "Tail 1"})
+        drain(t)
+        self.assertEqual(t.program, "Tail 3")
+        self.assertEqual(t.key_state({"view": "camera", "name": "Tail 1"}, "Tail 1")[1], "Fehler")
+
+    def test_unreachable_http_falls_back_to_osc(self):
+        http = FakeHTTP()
+        http.down = True
+        t = connected(http)
+        t.run({"cmd": "ftb"})
+        t.run({"cmd": "record"})
+        self.assertEqual(osc(t), ["/scene/ftbToggle", "/record/start"])
+        self.assertTrue(t.recording)                    # ohne Rückmeldung gilt der Befehl als gelungen
+        http.down = False
+        t.run({"cmd": "ftb"})
+        self.assertEqual(osc(t)[-1], "/scene/ftbToggle")   # bleibt eine Weile bei OSC
+        t._http_off_until = 0
+        t.run({"cmd": "ftb"})
+        self.assertEqual(commands(t), ["/V1.0/scene/toggleFTB"])
+
+    def test_knob_error_shows_on_strip(self):
+        http = FakeHTTP()
+        http.answers["/V1.0/ptz/moveRight"] = {"status": 10}
+        t = connected(http)
+        t.turn("pan", 1)
+        t._timers["pan"].join(1)
+        drain(t)
+        self.assertEqual(t.strip("talent_sel")[1:4], ("Fehler", 1.0, "nicht unterstützt"))
 
 
 if __name__ == "__main__":

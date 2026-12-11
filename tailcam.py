@@ -319,9 +319,10 @@ class TailCams:
                 if any(c.via == "talent" for c in self.cams.values()):
                     # Ohne Dante-Netz erreicht der Talent nur die Kamera auf Sendung: mitschalten
                     import talent
-                    if talent.get().send("/scene/switchByName", self.current):
-                        talent.get().program = self.current
-                        log(f"tailcam ▶ {self.current} auf Sendung geschaltet (ohne Dante-Netz)")
+                    shown = self.current
+                    talent.get().switch_to(shown, ("camera", shown), lambda ok: log(
+                        f"tailcam {'▶' if ok else '✗'} {shown} "
+                        f"{'auf Sendung geschaltet' if ok else 'nicht umgeschaltet'} (ohne Dante-Netz)"))
                     new = self.cams[self.current]
                     if new.via != "talent" or new.problem:
                         new.via, new.problem, new.status, new.image = "talent", "", {}, {}

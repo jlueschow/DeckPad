@@ -138,7 +138,8 @@ class TailCamTest(unittest.TestCase):
         import talent
         cams, _ = connected()
         switched = []
-        fake = type("T", (), {"send": lambda self, a, n: switched.append(n) or True, "program": ""})()
+        fake = type("T", (), {"switch_to": lambda self, n, key=None, done=None: switched.append(n) or True,
+                              "program": ""})()
         old = talent.get
         talent.get = lambda: fake
         try:
@@ -155,7 +156,7 @@ class TailCamTest(unittest.TestCase):
         for c in cams.cams.values():
             c.via, c.image, c.direct_tried = "talent", {}, time.monotonic()
         cams.cams["Tail 2"].problem = "verbinde …"
-        fake = type("T", (), {"send": lambda self, a, n: True, "program": "", "online": True})()
+        fake = type("T", (), {"switch_to": lambda self, n, key=None, done=None: setattr(self, "program", n) or True, "program": "", "online": True})()
         old = talent.get
         talent.get = lambda: fake
         try:
