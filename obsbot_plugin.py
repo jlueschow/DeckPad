@@ -20,7 +20,7 @@ PLUGIN = {
     "entry": "OBSBOT-Kamera …",
     "default": True,
     "types": ("talent", "tailcam"),
-    "pages": ("talent_cameras", "camera_setup"),
+    "pages": ("talent_cameras", "camera_setup", "obsbot_regie", "obsbot_kamera", "obsbot_tail"),
 }
 
 AREAS = [("talent", "Talent (Bildmischer)"), ("tailcam", "Tail (Kamera einstellen)")]
@@ -35,6 +35,7 @@ KEYS = {
         ("record",    "Aufnahme starten/stoppen",    "record",    None,       ("guard",),         "Aufnahme"),
         ("vfa",       "Bild folgt Ton (VFA)",        "vfa",       "mode",     (),                 "VFA"),
         ("mute",      "Tonkanal stumm schalten",     "mute",      "channel",  (),                 "Stumm"),
+        ("preview_mode", "Vorschau-Modus (Kamera-Tasten nur in die Vorschau)", "preview_mode", None, (), "Vorschau-Modus"),
         ("preview",   "Vorschau wählen (ohne Sendung)", "preview", "signal",  (),                 ""),
         ("take",      "Vorschau übernehmen",         "take",      "transition", ("guard",),       "Übernehmen"),
         ("freeze",    "Standbild (Bild einfrieren)",  "freeze",    "mode",     (),                 "Standbild"),
@@ -93,7 +94,9 @@ STRIP_VIEWS = {
 STRIP_TAPS = {
     "talent": [("", "Nichts"), ("speed", "Tempo umschalten"), ("prepare", "Nur steuern (an/aus)"),
                ("autofocus", "Autofokus"), ("home", "Grundstellung"),
-               ("mute", "Tonkanal stumm schalten")],
+               ("mute", "Tonkanal stumm schalten"), ("snapshot", "Bild der Sendung speichern"),
+               ("freeze", "Standbild umschalten"), ("live", "Live-Bild an/aus"),
+               ("vfa", "VFA umschalten"), ("preview_mode", "Vorschau-Modus (an/aus)")],
     "tailcam": [("", "Nichts"), ("ev_zero", "Belichtung auf 0"),
                 ("balance_auto", "Weißabgleich automatisch"), ("value_next", "Nächster Bildwert"),
                 ("track", "Verfolgen an/aus")],
@@ -112,7 +115,7 @@ EFFECTS = (("", "Wie am Talent eingestellt"), ("cut", "Schnitt"), ("fade", "Übe
            ("dip", "Abblenden und Aufblenden"), ("wipe", "Wischblende"))
 DURATION_MAX, DURATION_STEP = 2000, 50
 # Bildausschnitt der Tail 2 (gleiche Liste wie tailcam.FRAMES)
-FRAMES = ((0, "Kein"), (1, "Nahaufnahme"), (2, "Halbkörper"), (3, "Über den Knien"),
+FRAMES = ((-1, "Weiterschalten"), (0, "Kein"), (1, "Nahaufnahme"), (2, "Halbkörper"), (3, "Über den Knien"),
           (4, "Nine Head"), (5, "Ganzkörper"), (6, "Totale 1"), (7, "Totale 2"))
 
 TYPES = PLUGIN["types"]
@@ -251,7 +254,8 @@ def button_label(sel: dict) -> str:
     if spec[3] == "position":
         return f"Position {int(sel.get('n') or 1)}"
     if spec[3] == "frame":
-        return dict(FRAMES).get(int(sel.get("frame") or 0), "Ausschnitt")
+        frame = int(sel.get("frame") or 0)
+        return "Ausschnitt" if frame < 0 else dict(FRAMES).get(frame, "Ausschnitt")
     if spec[3] == "transition":
         return "Übernehmen"
     if spec[3] == "channel":

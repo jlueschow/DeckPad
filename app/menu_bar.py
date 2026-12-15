@@ -172,6 +172,8 @@ class MenuBarApp(QObject):
             dev = cfg.dev(key)
             active = dev.get("active_scene", 0)
             for i, scene in enumerate(dev.get("scenes", [])):
+                if scene.get("hidden") and i != active:
+                    continue
                 name = scene.get("name", f"Szene {i+1}")
                 prefix = "✓  " if i == active else "    "
                 a = menu.addAction(f"{prefix}{name}")
@@ -374,7 +376,7 @@ class MenuBarApp(QObject):
         active = config.get("active_scene", 0)
         low = app_name.lower()
         target = next((i for i, sc in enumerate(scenes)
-                       if (sc.get("auto_app") or "").strip().lower() == low), None)
+                       if not sc.get("hidden") and (sc.get("auto_app") or "").strip().lower() == low), None)
         if target is not None:
             if target != active:
                 if key not in self._auto_scene:

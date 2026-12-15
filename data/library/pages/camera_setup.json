@@ -1,7 +1,7 @@
 {
     "id": "camera_setup",
     "name": "Kamera einrichten",
-    "description": "Bild- und Tracking-Einstellungen der OBSBOT Tail 2; Taste 1 wechselt die Kamera (AKP05)",
+    "description": "OBSBOT Tail 2, Zusatzseite zu „Tail Bild“ (ausgeblendet einrichten): alle Bild- und Tracking-Einstellungen; langer Druck auf Taste 1 führt zurück (AKP05)",
     "buttons": [
         {
             "index": 1,
@@ -16,7 +16,7 @@
             },
             "long_action": {
                 "type": "scene_goto",
-                "name": "Talent Kameras"
+                "name": "Tail Bild"
             }
         },
         {

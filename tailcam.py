@@ -448,6 +448,10 @@ class TailCams:
             self._match(cam)
         elif cmd == "frame":
             n = int(action.get("n", 0))
+            if n < 0:                                    # weiterschalten
+                order = [k for k, _ in FRAMES]
+                last = self.frames.get(name)
+                n = order[(order.index(last) + 1) % len(order)] if last in order else order[1]
             if osc_send(cam.host, "/OBSBOT/Camera/Tail2/SetAutoZoom", n):
                 self.frames[name] = n
                 self.asked[name] = time.monotonic()
@@ -595,6 +599,9 @@ class TailCams:
         if view == "frame":
             n = icon.get("n", 0)
             shown = self.frames.get(name)           # die Kamera meldet den Ausschnitt nicht zurück
+            if n < 0:
+                return (label, _name_of(FRAMES, shown) if shown is not None else "–",
+                        "drücken: weiter", "on" if shown else "off")
             return (label, _name_of(FRAMES, n), "gesendet" if shown == n else "drücken: setzen",
                     "on" if shown == n else "off")
         if view == "match":

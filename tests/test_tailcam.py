@@ -61,6 +61,22 @@ class TailCamTest(unittest.TestCase):
         self.assertEqual(state[1:], ("Ganzkörper", "gesendet", "on"))
         self.assertEqual(cams.key_state({"cam": "Tail 2", "view": "frame", "n": 2}, "x", False)[3], "off")
 
+    def test_frame_key_can_cycle(self):
+        cams, _ = connected()
+        sent = []
+        orig = tailcam.osc_send
+        tailcam.osc_send = lambda host, address, *args: sent.append(args[0]) or True
+        try:
+            for _ in range(3):
+                cams.run({"cam": "Tail 1", "cmd": "frame", "n": -1})
+            for _ in range(6):
+                cams.run({"cam": "Tail 1", "cmd": "frame", "n": -1})
+        finally:
+            tailcam.osc_send = orig
+        self.assertEqual(sent, [1, 2, 3, 4, 5, 6, 7, 0, 1])           # beginnt bei Nahaufnahme, läuft rund
+        icon = {"cam": "Tail 1", "view": "frame", "n": -1}
+        self.assertEqual(cams.key_state(icon, "Ausschnitt", False)[1:3], ("Nahaufnahme", "drücken: weiter"))
+
     def test_track_cycles(self):
         cams, sent = connected()
         cams.run({"cam": "Tail 2", "cmd": "track"})

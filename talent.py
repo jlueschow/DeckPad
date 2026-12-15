@@ -260,6 +260,7 @@ class Talent:
         self.host = None
         self.program = ""
         self.preview = ""            # Szene in der Vorschau (gleich der Sendung, wenn keine gewählt ist)
+        self.preview_only = False    # True: Kamera-Tasten legen nur in die Vorschau, statt zu schneiden
         self.preview_mode = False    # True: DeckPad hat den Schnellschalter für die Vorschau ausgeschaltet
         self.scene_ids: dict = {}    # Szenenname -> Kennung (für die Vorschaubilder)
         self.devices: list = []      # [{"id": ..., "layerName": ...}]
@@ -472,7 +473,10 @@ class Talent:
             self.selected = action.get("name", "")
             key = ("camera", self.selected)
             if not self.prepare:
-                self.switch_to(self.selected, key)
+                if self.preview_only:
+                    self.to_preview(self.selected, key)
+                else:
+                    self.switch_to(self.selected, key)
             self._select(key)
         elif cmd == "prepare":
             self.prepare = not self.prepare
@@ -489,6 +493,8 @@ class Talent:
                 want = (not self.vfa) if mode == "toggle" else mode == "on"
                 self._do(("vfa",), "/V1.0/vfa/enable", {"enable": "true" if want else "false"},
                          ("/vfa/enable", int(want)), self._vfa_done(want))
+        elif cmd == "preview_mode":
+            self.preview_only = not self.preview_only
         elif cmd == "freeze":
             mode = action.get("mode", "toggle")
             path, osc_addr = {"toggle": ("/V1.0/scene/toggleFreeze", "/scene/freezeToggle"),
@@ -675,7 +681,7 @@ class Talent:
                         "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label), "mute": ("Ton", label), "preview": ("Vorschau", label),
                         "take": ("Übernehmen", label), "freeze": ("Standbild", label),
                         "snapshot": ("Screenshot", label), "stream": ("Streaming", label),
-                        "gfx": ("Grafik", label)}.get(view, ("", label))
+                        "gfx": ("Grafik", label), "preview_mode": ("Vorschau-Modus", "AUS")}.get(view, ("", label))
         if view == "live":
             import talentpreview
             if not talentpreview.enabled():
@@ -699,6 +705,8 @@ class Talent:
         if view == "camera":
             if self.program == name:
                 return title, value, "AUF SENDUNG", "bad"
+            if self.preview == name and self.preview_only:
+                return title, value, "IN DER VORSCHAU", "warn"
             if (self.selected or self.program) == name:
                 return title, value, "du steuerst", "warn" if self.prepare else "on"
             return title, value, "nur wählen" if self.prepare else "bereit", "off"
@@ -730,6 +738,10 @@ class Talent:
         if view == "gfx":
             ident = str(icon.get("item", ""))
             return title, self.gfx.get(ident) or value or "–", "drücken: ein/aus", "off"
+        if view == "preview_mode":
+            if self.preview_only:
+                return title, "AN", "Kameras: Vorschau", "warn"
+            return title, "AUS", "Kameras: direkt", "off"
         if view == "preview":
             if not self.online:
                 return title, value, "offline", "unknown"

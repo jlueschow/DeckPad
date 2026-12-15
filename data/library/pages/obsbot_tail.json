@@ -1,0 +1,210 @@
+{
+    "id": "obsbot_tail",
+    "name": "Tail Bild",
+    "description": "OBSBOT Tail 2, Seite 3 von 3: Tracking, Bildausschnitt, Fokus, Belichtung, Weißabgleich, Bildstil; „Mehr …“ öffnet die ausgeblendete Seite „Kamera einrichten“ (AKP05)",
+    "buttons": [
+        {
+            "index": 1,
+            "label": "Kamera",
+            "icon": {
+                "type": "tailcam",
+                "view": "head"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "next_cam"
+            },
+            "long_action": {
+                "type": "scene_goto",
+                "name": "Regie"
+            }
+        },
+        {
+            "index": 2,
+            "label": "Verfolgen",
+            "icon": {
+                "type": "tailcam",
+                "view": "track"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "track"
+            }
+        },
+        {
+            "index": 3,
+            "label": "Folge-Tempo",
+            "icon": {
+                "type": "tailcam",
+                "view": "tempo"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "tempo"
+            }
+        },
+        {
+            "index": 4,
+            "label": "Nur ich",
+            "icon": {
+                "type": "tailcam",
+                "view": "onlyme"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "onlyme"
+            }
+        },
+        {
+            "index": 5,
+            "label": "Ausschnitt",
+            "icon": {
+                "type": "tailcam",
+                "view": "frame",
+                "n": -1
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "frame",
+                "n": -1
+            }
+        },
+        {
+            "index": 6,
+            "label": "Fokus",
+            "icon": {
+                "type": "tailcam",
+                "view": "focus"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "focus_auto"
+            },
+            "long_action": {
+                "type": "tailcam",
+                "cmd": "focus_manual"
+            }
+        },
+        {
+            "index": 7,
+            "label": "Belichtung",
+            "icon": {
+                "type": "tailcam",
+                "view": "exposure"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "exposure"
+            }
+        },
+        {
+            "index": 8,
+            "label": "Weißabgl.",
+            "icon": {
+                "type": "tailcam",
+                "view": "balance"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "balance"
+            }
+        },
+        {
+            "index": 9,
+            "label": "Bildstil",
+            "icon": {
+                "type": "tailcam",
+                "view": "style"
+            },
+            "action": {
+                "type": "tailcam",
+                "cmd": "style"
+            }
+        },
+        {
+            "index": 10,
+            "label": "Mehr …",
+            "icon": null,
+            "action": {
+                "type": "scene_goto",
+                "name": "Kamera einrichten"
+            }
+        }
+    ],
+    "knobs": [
+        {
+            "index": 1,
+            "label": "Belichtung",
+            "action": {
+                "type": "tailcam",
+                "axis": "ev"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cmd": "ev_zero"
+            }
+        },
+        {
+            "index": 2,
+            "label": "Farbtemp.",
+            "action": {
+                "type": "tailcam",
+                "axis": "kelvin"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cmd": "balance_auto"
+            }
+        },
+        {
+            "index": 3,
+            "label": "Bildwert",
+            "action": {
+                "type": "tailcam",
+                "axis": "value"
+            },
+            "press_action": {
+                "type": "tailcam",
+                "cmd": "value_next"
+            }
+        },
+        {
+            "index": 4,
+            "label": "Seiten",
+            "action": {
+                "type": "scene_scroll"
+            },
+            "press_action": null
+        }
+    ],
+    "strip": [
+        {
+            "id": "strip_1",
+            "index": 1,
+            "label": "",
+            "action": null,
+            "live": "tailcam:ev:"
+        },
+        {
+            "id": "strip_2",
+            "index": 2,
+            "label": "",
+            "action": null,
+            "live": "tailcam:kelvin:"
+        },
+        {
+            "id": "strip_3",
+            "index": 3,
+            "label": "",
+            "action": null,
+            "live": "tailcam:value:"
+        },
+        {
+            "id": "strip_4",
+            "index": 4,
+            "label": "",
+            "action": null,
+            "live": "tailcam:battery:"
+        }
+    ]
+}

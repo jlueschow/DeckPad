@@ -293,6 +293,20 @@ class TalentTest(unittest.TestCase):
         t.run({"cmd": "camera", "name": "Tail 1"})
         self.assertEqual(commands(t)[:2], ["/V1.0/scene/setQuickSwitch", "/V1.0/scene/switchByUUID"])
 
+    def test_preview_mode_makes_camera_keys_preview_only(self):
+        t = connected()
+        t.run({"cmd": "preview_mode"})
+        self.assertTrue(t.preview_only)
+        t._http.calls.clear()
+        t.run({"cmd": "camera", "name": "Tail 1"})
+        calls = commands(t)
+        self.assertIn("/V1.0/scene/setQuickSwitch", calls)
+        self.assertEqual(t._http.calls[calls.index("/V1.0/scene/switchByUUID")][1], {"uuid": "u1"})
+        self.assertEqual(t.program, "Tail 3")                         # Sendung unverändert
+        self.assertEqual(t.key_state({"view": "preview_mode"}, "")[1:], ("AN", "Kameras: Vorschau", "warn"))
+        t.run({"cmd": "preview_mode"})
+        self.assertFalse(t.preview_only)
+
     def test_preview_of_unknown_signal_fails_on_key(self):
         t = connected()
         t.run({"cmd": "preview", "name": "Gibt es nicht"})

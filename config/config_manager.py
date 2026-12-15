@@ -353,6 +353,22 @@ class ConfigManager:
         self.save()
         return new_index
 
+    def visible_scenes(self, key: str = None) -> list:
+        """Indizes der Seiten, die nicht ausgeblendet sind (alle, falls jede ausgeblendet wäre)."""
+        scenes = self.dev(key).get("scenes", [])
+        shown = [i for i, s in enumerate(scenes) if not s.get("hidden")]
+        return shown or list(range(len(scenes)))
+
+    def set_scene_hidden(self, idx: int, hidden: bool, key: str = None):
+        """Seite aus- oder einblenden. Ausgeblendete Seiten bleiben erhalten und bearbeitbar; Blättern,
+        Tray-Menü und „Automatisch bei App“ überspringen sie, ein direkter Sprung (scene_goto) geht weiter."""
+        scene = self.dev(key)["scenes"][idx]
+        if hidden:
+            scene["hidden"] = True
+        else:
+            scene.pop("hidden", None)
+        self.save()
+
     def move_scene(self, from_idx: int, to_idx: int, key: str = None):
         """
         Verschiebt eine Szene von from_idx nach to_idx.

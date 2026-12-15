@@ -400,14 +400,29 @@ class DeviceSession(QObject):
                 return False
             self._current_scene = index
         elif atype == "scene_prev":
-            self._current_scene = (self._current_scene - 1) % n
+            self._current_scene = self._step(-1)
         elif atype == "scene_home":
-            self._current_scene = 0
+            self._current_scene = self._visible()[0]
         else:
-            self._current_scene = (self._current_scene + 1) % n
+            self._current_scene = self._step(1)
         self._start_render(self._current_scene)
         self.scene_changed.emit(self._current_scene)
         return True
+
+    def _visible(self) -> list:
+        """Indizes der nicht ausgeblendeten Seiten (alle, wenn keine sichtbar wäre)."""
+        scenes = (self._config or {}).get("scenes", [])
+        shown = [i for i, s in enumerate(scenes) if not s.get("hidden")]
+        return shown or list(range(len(scenes)))
+
+    def _step(self, delta: int) -> int:
+        """Nächste (+1) bzw. vorherige (−1) sichtbare Seite, auch von einer ausgeblendeten Seite aus."""
+        order, cur = self._visible(), self._current_scene
+        if cur in order:
+            return order[(order.index(cur) + delta) % len(order)]
+        if delta > 0:
+            return next((i for i in order if i > cur), order[0])
+        return next((i for i in reversed(order) if i < cur), order[-1])
 
     def _scroll_scenes(self, knob_index: int, direction: int) -> bool:
         """Regler mit Aktion "scene_scroll": rechts = nächste, links = vorherige Seite."""

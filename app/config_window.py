@@ -699,8 +699,12 @@ class ConfigWindow(QMainWindow):
         for i, sc in enumerate(cfg.dev().get("scenes", [])):
             name = sc.get("name", f"Seite {i + 1}")
             auto = (sc.get("auto_app") or "").strip()
-            it = QListWidgetItem(_page_thumb(sc, prof), f"{name}\nbei {auto}" if auto else name)
-            it.setSizeHint(QSize(0, 44 if auto else 36))
+            hidden = bool(sc.get("hidden"))
+            sub = " · ".join(t for t in (f"bei {auto}" if auto else "", "ausgeblendet" if hidden else "") if t)
+            it = QListWidgetItem(_page_thumb(sc, prof), f"{name}\n{sub}" if sub else name)
+            it.setSizeHint(QSize(0, 44 if sub else 36))
+            if hidden:
+                it.setForeground(QColor(128, 128, 138))
             self._pages.addItem(it)
         if 0 <= cur < self._pages.count():
             self._pages.setCurrentRow(cur)
@@ -749,12 +753,26 @@ class ConfigWindow(QMainWindow):
             self._btn_lib.reload()
             self._center.setCurrentIndex(2)
 
+    def _toggle_hidden(self, idx: int):
+        """Seite aus-/einblenden. Das Gerät springt von einer jetzt ausgeblendeten Seite zur ersten sichtbaren."""
+        scenes = cfg.dev()["scenes"]
+        hide = not scenes[idx].get("hidden")
+        if hide and all(s.get("hidden") for i, s in enumerate(scenes) if i != idx):
+            QMessageBox.information(self, "Seite ausblenden", "Mindestens eine Seite muss sichtbar bleiben.")
+            return
+        cfg.set_scene_hidden(idx, hide)
+        self._refresh_page_list()
+        if hide and cfg.dev().get("active_scene") == idx:
+            self.scene_changed.emit(cfg.visible_scenes()[0])
+
     def _page_menu(self, pos):
         idx = self._pages.indexAt(pos).row()
         if idx < 0:
             return
         self._pages.setCurrentRow(idx)
         m = QMenu(self)
+        hidden = bool(cfg.dev()["scenes"][idx].get("hidden"))
+        m.addAction("Einblenden" if hidden else "Ausblenden", lambda: self._toggle_hidden(idx))
         m.addAction("Umbenennen …", self._rename_scene)
         m.addAction("Automatisch bei App …", self._set_auto_app)
         m.addAction("Duplizieren", lambda: self._duplicate_scene(idx))
@@ -891,6 +909,7 @@ class ConfigWindow(QMainWindow):
         new = copy.deepcopy(scenes[idx])
         new["name"] = f"{new.get('name', 'Seite')} Kopie"
         new.pop("auto_app", None)
+        new.pop("hidden", None)
         scenes.insert(idx + 1, new)
         cfg.save()
         self._load_scenes(select=idx + 1)
