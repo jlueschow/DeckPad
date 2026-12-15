@@ -18,8 +18,10 @@ import http.cookiejar
 import json
 import os
 import queue
+import re
 import socket
 import struct
+import subprocess
 import threading
 import time
 import urllib.error
@@ -58,6 +60,40 @@ def read_ws_message(host: str, timeout: float = 3.0, port: int = 80, cookie: str
     """Verbindet sich mit ws://host/ws/, liest eine Statusmeldung und trennt wieder."""
     key = base64.b64encode(os.urandom(16)).decode()
     with socket.create_connection((host, port), timeout=timeout) as s:
+def _dns_sd(args: list, seconds: float) -> str:
+    """dns-sd läuft endlos: nach der Wartezeit abbrechen und die bisherige Ausgabe nehmen."""
+    try:
+        return subprocess.run(["dns-sd", *args], capture_output=True, timeout=seconds, text=True).stdout
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or ""
+        return out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+
+
+def parse_ndi_browse(output: str) -> dict:
+    """{"Tail 1": "TAIL 2_7270B4 (Tail 1)"} aus der Ausgabe von dns-sd -B (NDI-Quellen)."""
+    found = {}
+    for line in output.splitlines():
+        m = re.search(r"\sAdd\s.*?_ndi\._tcp\.\s+(.*\((Tail \d+)\))\s*$", line)
+        if m:
+            found[m.group(2)] = m.group(1)
+    return found
+
+
+def find_cameras() -> dict:
+    """Sucht die Kameras über Bonjour (NDI-Quellname) und liefert {Name: IP}. Blockiert einige Sekunden."""
+    found = {}
+    for name, instance in parse_ndi_browse(_dns_sd(["-B", "_ndi._tcp", "local."], 4.0)).items():
+        m = re.search(r"can be reached at (\S+?)\.?:\d+", _dns_sd(["-L", instance, "_ndi._tcp", "local."], 2.0))
+        if not m:
+            continue
+        try:
+            found[name] = socket.gethostbyname(m.group(1))
+        except OSError as e:
+            log(f"tailcam ✗ {name}: {m.group(1)} nicht auflösbar ({e})")
+    log(f"tailcam Suche: {found or 'keine Kamera gefunden'}")
+    return found
+
+
         head = (f"GET /ws/ HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n")
         if cookie:

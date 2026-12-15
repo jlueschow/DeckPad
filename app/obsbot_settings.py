@@ -4,8 +4,11 @@ Talent (Live-Bild, Passwort der Weboberfläche) und Kameras Tail 2 (Adressen, ge
 Passwörter liegen im macOS-Schlüsselbund, nie in der Konfiguration.
 """
 
+import threading
+
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QLineEdit, QWidget
+from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from config.config_manager import cfg
 
@@ -28,6 +31,8 @@ def _section(text: str) -> QLabel:
 
 
 class ObsbotSettings(QWidget):
+    _found = Signal(dict)     # Ergebnis der Kamerasuche aus dem Hintergrund-Thread
+
     def __init__(self, parent=None):
         super().__init__(parent)
         import keychain, tailcam, talentpreview
@@ -58,6 +63,13 @@ class ObsbotSettings(QWidget):
             edit.editingFinished.connect(self._save_cams)
             self._cam_hosts[name] = edit
             fl.addRow(f"{name}:", edit)
+        self._search = QPushButton("Kameras suchen")
+        self._search.clicked.connect(self._search_cams)
+        self._found.connect(self._apply_found)
+        fl.addRow("", self._search)
+        self._search_result = _hint("Findet die Adressen über den NDI-Namen (Tail 1 bis 3). "
+                                    "Der Mac muss im selben Netz wie die Kameras sein.")
+        fl.addRow(self._search_result)
         self._cam_password = QLineEdit(keychain.get_secret(tailcam.SECRET))
         self._cam_password.setEchoMode(QLineEdit.EchoMode.Password)
         self._cam_password.editingFinished.connect(self._save_cams)
@@ -82,3 +94,35 @@ class ObsbotSettings(QWidget):
         cfg.save()
         keychain.set_secret(tailcam.SECRET, password)
         tailcam.reset()
+
+    def _search_cams(self):
+        import tailcam
+        self._search.setEnabled(False)
+        self._search_result.setText("Suche läuft …")
+
+        def work():
+            try:
+                found = tailcam.find_cameras()
+            except OSError:
+                found = {}
+            try:
+                self._found.emit(found)
+            except RuntimeError:
+                pass          # Fenster inzwischen geschlossen
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_found(self, found: dict):
+        self._search.setEnabled(True)
+        lines = []
+        for name, edit in self._cam_hosts.items():
+            ip = found.get(name)
+            if not ip:
+                lines.append(f"{name}: nicht gefunden, Adresse unverändert")
+            elif ip == edit.text().strip():
+                lines.append(f"{name}: {ip} (unverändert)")
+            else:
+                lines.append(f"{name}: {ip} (neu)")
+                edit.setText(ip)
+        self._search_result.setText("\n".join(lines))
+        self._save_cams()

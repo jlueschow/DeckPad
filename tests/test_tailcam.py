@@ -191,3 +191,8 @@ class TailCamTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+    def test_ndi_browse_finds_named_tails(self):
+        out = ("11:22:17.544  Add  3  31 local.  _ndi._tcp.  HOST (macOS AV Output)\n"
+               "11:22:17.544  Add  2  31 local.               _ndi._tcp.           TAIL 2_7270B4 (Tail 1)\n")
+        self.assertEqual(tailcam.parse_ndi_browse(out), {"Tail 1": "TAIL 2_7270B4 (Tail 1)"})
+
