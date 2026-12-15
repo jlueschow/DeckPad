@@ -210,6 +210,68 @@ class TalentTest(unittest.TestCase):
         self.assertIsNone(talent.find_flag({"scene": {"name": "x"}}, "vfa"))
         self.assertFalse(talent.find_flag([{"isVfaOn": 0}], "vfa"))
 
+    def test_channels_are_parsed_loosely(self):
+        ch = talent.parse_channels({"audioList": [
+            {"audioInfo": {"type": 512, "name": "MIC 1", "volume": -6, "muted": False, "meter": [-30, -20]}},
+            {"type": 3, "volume": 0, "mute": True}, {"name": "ohne Kennung"}]})
+        self.assertEqual(ch[512], {"name": "MIC 1", "volume": -6.0, "muted": False, "follows_video": False,
+                                "meter": -20})
+        self.assertEqual((ch[3]["name"], ch[3]["muted"]), ("Kanal 3", True))
+        self.assertEqual(len(ch), 2)
+        real = talent.parse_channels({"audioList": [        # Form der echten Antwort (Talent 2, 15.12.2026)
+            {"audioSourceId": 2051, "meter": [-100.0, -100.0],
+             "audioInfo": {"muted": 2, "name": "HDMI 4", "supportAFV": True, "type": 2051, "volume": 0}}]})
+        self.assertEqual((real[2051]["muted"], real[2051]["follows_video"]), (False, True))
+
+    def _with_channel(self, **extra):
+        t = connected()
+        t.channels = {512: dict({"name": "MIC 1", "volume": -6.0, "muted": False, "meter": -30}, **extra)}
+        return t
+
+    def test_volume_knob_steps_in_db_and_clamps(self):
+        t = self._with_channel()
+        t.turn("volume", 1, 512)
+        self.assertEqual(commands(t), ["/V1.0/volume/setVolume"])
+        self.assertEqual(t._http.calls[0][1], {"type": 512, "volume": -5})
+        t.turn("volume", -100, "512")
+        drain(t)
+        self.assertEqual(t.channels[512]["volume"], talent.DB_MIN)
+        t.turn("volume", 1, 999)                       # unbekannter Kanal: Fehler, kein Befehl
+        self.assertEqual(t.failure(("volume", 999)), "kein Kanal")
+
+    def test_mute_toggles_and_strip_shows_it(self):
+        t = self._with_channel()
+        t.run({"cmd": "mute", "channel": 512})
+        drain(t)
+        self.assertEqual(t._http.calls[0], ("/V1.0/volume/setState", {"type": 512, "state": 1}))
+        self.assertTrue(t.channels[512]["muted"])
+        self.assertEqual(t.strip("talent_volume:512")[:2], ("MIC 1", "stumm"))
+        self.assertEqual(t.key_state({"view": "mute", "channel": 512}, "Stumm")[1::2], ("STUMM", "bad"))
+        t.run({"cmd": "mute", "channel": 512})
+        drain(t)
+        self.assertEqual(t._http.calls[-1][1]["state"], 0)
+
+    def test_unmute_restores_follow_video_and_200_is_success(self):
+        http = FakeHTTP()
+        http.answers["/V1.0/volume/setState"] = {"status": 200, "reason": ""}
+        t = connected(http)
+        t.channels = {2051: {"name": "HDMI 4", "volume": 0.0, "muted": False, "follows_video": True, "meter": None}}
+        t.run({"cmd": "mute", "channel": 2051})
+        drain(t)
+        t.channels = {2051: {"name": "HDMI 4", "volume": 0.0, "muted": True, "follows_video": False, "meter": None}}
+        t.run({"cmd": "mute", "channel": 2051})        # neue Kanalliste dazwischen
+        drain(t)
+        self.assertEqual([c[1]["state"] for c in t._http.calls], [1, 2])
+        self.assertIsNone(t.failed)
+
+    def test_strip_shows_db_and_meter(self):
+        t = self._with_channel(meter=-6)
+        title, value, frac, *_ = t.strip("talent_volume:512")
+        self.assertEqual((title, value), ("MIC 1", "-6 dB"))
+        self.assertAlmostEqual(frac, 0.9)
+        self.assertEqual(t.strip("talent_volume:7")[1], "kein Kanal")
+        self.assertEqual(talent.meter_fraction(0.5), 0.5)
+
     def test_knob_error_shows_on_strip(self):
         http = FakeHTTP()
         http.answers["/V1.0/ptz/moveRight"] = {"status": 10}

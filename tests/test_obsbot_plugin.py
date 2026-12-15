@@ -101,6 +101,27 @@ class Choices(unittest.TestCase):
         self.assertEqual((back["cmd"], back["mode"]), ("vfa", "off"))
         self.assertEqual(P.button_label(back), "VFA aus")
 
+    def test_channel_knob_and_strip_roundtrip(self):
+        sel = {"area": "talent", "axis": "volume", "press": "mute", "cam": "", "channel": "512"}
+        action, press = P.build_knob(sel)
+        self.assertEqual(action, {"type": "talent", "axis": "volume", "channel": 512})
+        self.assertEqual(press, {"type": "talent", "cmd": "mute", "channel": 512})
+        back = P.parse_knob({"action": action, "press_action": press})
+        self.assertEqual((back["axis"], back["press"], back["channel"]), ("volume", "mute", "512"))
+        live, tap = P.build_strip({"area": "talent", "view": "talent_volume", "tap": "mute", "channel": "512"})
+        self.assertEqual((live, tap["channel"]), ("talent_volume:512", 512))
+        zone = P.parse_strip({"live": live, "action": tap})
+        self.assertEqual((zone["view"], zone["channel"], zone["tap"]), ("talent_volume", "512", "mute"))
+
+    def test_mute_key_roundtrip_and_channel_list(self):
+        sel = P.default_button()
+        sel.update(cmd="mute", channel="3")
+        icon, action, _ = P.build_button(sel)
+        self.assertEqual((action["channel"], icon["view"]), (3, "mute"))
+        self.assertEqual(P.parse_button({"icon": icon, "action": action})["channel"], "3")
+        self.assertEqual(P.channels({512: {"name": "MIC 1"}}, [], "9"), [("512", "MIC 1"), ("9", "Kanal 9")])
+        self.assertEqual(P.channels({}, [["3", "PROGRAM"]]), [("3", "PROGRAM")])
+
     def test_signals(self):
         self.assertEqual(P.signals(["A", "B"], ["X"], "B"), ["A", "B"])
         self.assertEqual(P.signals([], ["X"], "Y"), ["X", "Y"])

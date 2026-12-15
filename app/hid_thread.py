@@ -814,7 +814,7 @@ def _run_knob_action(action: dict, direction: int):
         tailcam.get().turn(action.get("cam", ""), action.get("axis", "ev"), direction)
     elif atype == "talent":
         import talent
-        talent.get().turn(action.get("axis", "pan"), direction)
+        talent.get().turn(action.get("axis", "pan"), direction, action.get("channel"))
     elif atype == "volume":
         actions.MediaVolumeKnob().turn(direction)
     elif atype == "brightness":

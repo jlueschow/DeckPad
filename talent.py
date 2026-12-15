@@ -43,9 +43,14 @@ SAVED_FOR = 2.5         # so lange zeigt eine Positionstaste das Ergebnis des Sp
 FAILED_FOR = 3.0        # so lange zeigt eine Taste „Fehler“
 HTTP_PORT = 8083
 HTTP_TIMEOUT = 2.0
+OK_STATUS = (0, 200)     # Erfolg: die Ton-Befehle melden 200, die übrigen 0
 HTTP_RETRY = 60.0       # nach einem Verbindungsfehler so lange OSC benutzen
-STATE_EVERY = 2.0       # so oft wird der Gerätezustand (z. B. VFA) per HTTP gelesen
+STATE_EVERY = 1.0       # so oft wird der Gerätezustand (z. B. VFA) per HTTP gelesen
+CLIENT_ID = int(time.time() * 1000)
 STATE_PATH = "/mwapi/statemachine"
+VOLUME_PATH = "/V1.0/volume/getConfig"
+DB_MIN, DB_MAX = -40.0, 10.0        # Bereich des Talent
+DB_STEP = 1.0                       # dB je Rastschritt am Regler
 VFA_MODES = (("toggle", "Umschalten"), ("on", "Einschalten"), ("off", "Ausschalten"))
 
 # Bewegungen über HTTP (gleiche Schlüssel wie MOVES)
@@ -78,9 +83,14 @@ def http_post(host: str, path: str, params: dict) -> dict:
 
 
 def http_get(host: str, path: str) -> dict:
-    """Lese-Abfrage an die HTTP-Schnittstelle. Leeres dict bei jedem Fehler (Zustand bleibt dann unbekannt)."""
+    """Lese-Abfrage an die HTTP-Schnittstelle (die Zustandsabfrage verlangt POST mit Client-Kennung).
+    Leeres dict bei jedem Fehler, der Zustand bleibt dann unbekannt."""
+    body = json.dumps({"client": CLIENT_ID}).encode() if path.startswith("/mwapi/") else None
+    req = urllib.request.Request(f"http://{host}:{HTTP_PORT}{path}", data=body,
+                                 method="POST" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(f"http://{host}:{HTTP_PORT}{path}", timeout=HTTP_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
             data = json.loads(resp.read() or b"{}")
         return data if isinstance(data, dict) else {}
     except (urllib.error.URLError, OSError, ValueError):
@@ -110,6 +120,39 @@ def find_flag(payload, word: str):
             if found is not None:
                 return found
     return None
+
+
+def parse_channels(answer: dict) -> dict:
+    """{Kennung: {"name", "volume", "muted", "meter"}} aus der Antwort von /V1.0/volume/getConfig.
+
+    Jeder Eintrag von audioList trägt seine Werte direkt oder unter "audioInfo". Fehlende Felder
+    bleiben leer: der Name ist dann "Kanal <Kennung>", der Pegel None."""
+    channels = {}
+    for entry in answer.get("audioList") or []:
+        info = entry.get("audioInfo") if isinstance(entry.get("audioInfo"), dict) else entry
+        ident = info.get("type", entry.get("type"))
+        if ident is None:
+            continue
+        name = next((str(v) for v in (info.get("name"), entry.get("name"), info.get("title"))
+                     if v), f"Kanal {ident}")
+        muted = info.get("muted", info.get("mute", info.get("isMute")))
+        raw = int(muted) if isinstance(muted, (bool, int)) else 0     # 0 an, 1 stumm, 2 folgt dem Bild
+        meter = info.get("meter", entry.get("meter"))
+        if isinstance(meter, (list, tuple)):
+            meter = max((m for m in meter if isinstance(m, (int, float))), default=None)
+        channels[ident] = {"name": name, "volume": float(info.get("volume", 0) or 0),
+                           "muted": raw == 1, "follows_video": raw == 2,
+                           "meter": meter if isinstance(meter, (int, float)) else None}
+    return channels
+
+
+def meter_fraction(meter):
+    """Pegel als Anteil 0..1. Werte bis 0 gelten als dBFS (−60 bis 0), Werte von 0 bis 1 als linear."""
+    if meter is None:
+        return 0.0
+    if meter <= 0:
+        return min(1.0, max(0.0, (meter + 60.0) / 60.0))
+    return min(1.0, meter) if meter <= 1 else min(1.0, meter / 100.0)
 
 
 def reason_of(answer: dict) -> str:
@@ -170,6 +213,8 @@ class Talent:
         self._http = http or http_post
         self._get = get or http_get
         self._state_at = 0.0
+        self._before: dict = {}      # Kanal -> Zustand vor „stumm“ (0 an, 2 folgt dem Bild)
+        self.channels: dict = {}     # Tonkanäle des Talent (siehe parse_channels)
         self.vfa = None              # True/False, None solange der Talent den Zustand nicht meldet
         self._http_off_until = 0.0
         self._jobs = queue.Queue()
@@ -264,6 +309,7 @@ class Talent:
         """Gerätezustand lesen, der nicht per OSC kommt (läuft im Befehls-Thread)."""
         if self.host:
             found = find_flag(self._get(self.host, STATE_PATH), "vfa")
+            self.channels = parse_channels(self._get(self.host, VOLUME_PATH)) or self.channels
             if found is not None:        # meldet der Talent nichts, bleibt der letzte bekannte Stand
                 self.vfa = found
 
@@ -306,7 +352,7 @@ class Talent:
         elif use_http:
             try:
                 answer = self._http(host, path, params)
-                ok = answer.get("status") == 0
+                ok = answer.get("status") in OK_STATUS
                 reason = "" if ok else reason_of(answer)
             except Unreachable as e:
                 self._http_off_until = time.monotonic() + HTTP_RETRY
@@ -396,6 +442,8 @@ class Talent:
                 want = (not self.vfa) if mode == "toggle" else mode == "on"
                 self._do(("vfa",), "/V1.0/vfa/enable", {"enable": "true" if want else "false"},
                          ("/vfa/enable", int(want)), self._vfa_done(want))
+        elif cmd == "mute":
+            self.toggle_mute(action.get("channel"))
         elif cmd == "ftb":
             self._do(("ftb",), "/V1.0/scene/toggleFTB", None, ("/scene/ftbToggle",))
         elif cmd == "store":
@@ -433,6 +481,40 @@ class Talent:
                      ("/record/stop" if stop else "/record/start",), _rec)
         self.poll(force=True)
 
+    def channel(self, ident):
+        """Kanal mit dieser Kennung (Zahl oder Text) oder None."""
+        try:
+            return self.channels.get(int(ident))
+        except (TypeError, ValueError):
+            return None
+
+    def adjust_volume(self, ident, ticks: int):
+        """Kanal um ticks Rastschritte lauter (+) oder leiser (-) stellen."""
+        ch = self.channel(ident)
+        if ch is None:
+            self.failed = (("volume", ident), "kein Kanal", time.monotonic())
+            return
+        db = int(round(min(DB_MAX, max(DB_MIN, ch["volume"] + ticks * DB_STEP))))   # der Talent will ganze dB
+        ch["volume"] = db                       # sofort zeigen; die nächste Abfrage bestätigt
+        self._do(("volume", ident), "/V1.0/volume/setVolume", {"type": int(ident), "volume": db},
+                 ("/audioMixer/setAudioVolume", int(ident), db))
+
+    def toggle_mute(self, ident):
+        ch = self.channel(ident)
+        if ch is None:
+            self.failed = (("volume", ident), "kein Kanal", time.monotonic())
+            return
+        mute = not ch["muted"]
+        if mute:                       # Zustand merken (die Kanalliste wird ständig neu gelesen)
+            self._before[int(ident)] = 2 if ch.get("follows_video") else 0
+        state = 1 if mute else self._before.get(int(ident), 0)
+
+        def _done(ok):
+            if ok:
+                ch["muted"], ch["follows_video"] = mute, state == 2
+        self._do(("volume", ident), "/V1.0/volume/setState", {"type": int(ident), "state": state},
+                 ("/audioMixer/setAudioState", int(ident), state), _done)
+
     def _vfa_done(self, want):
         def _done(ok):
             if ok and want is not None:
@@ -441,8 +523,11 @@ class Talent:
                 self.vfa = None if self.vfa is None else not self.vfa
         return _done
 
-    def turn(self, axis: str, direction: int):
+    def turn(self, axis: str, direction: int, channel=None):
         """Ein Rastschritt am Regler: Bewegung starten bzw. verlängern, danach selbst stoppen."""
+        if axis == "volume":
+            self.adjust_volume(channel, direction)
+            return
         plus, minus, stop = MOVES[axis]
         hplus, hminus, hstop = HTTP_MOVES[axis]
         speed = float(SPEEDS[self.speed][1])
@@ -471,7 +556,7 @@ class Talent:
         view, name, n = icon.get("view", ""), icon.get("name", ""), icon.get("n")
         title, value = {"camera": ("Kamera", label), "prepare": ("Nur steuern", "AUS"),
                         "ftb": ("Programm", label), "live": (label, "AUS"), "preset": (f"Position {n}", label),
-                        "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label)}.get(view, ("", label))
+                        "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label), "mute": ("Ton", label)}.get(view, ("", label))
         if view == "live":
             import talentpreview
             if not talentpreview.enabled():
@@ -505,6 +590,12 @@ class Talent:
             if self.recording:
                 return title, self.rec_time, "halten = Stopp", "bad"
             return title, "AUS", "halten = Start", "off"
+        if view == "mute":
+            ch = self.channel(icon.get("channel"))
+            if ch is None:
+                return title, label, "kein Kanal", "off"
+            return ch["name"], "STUMM" if ch["muted"] else "AN", f"{ch['volume']:+.0f} dB", \
+                "bad" if ch["muted"] else "on"
         if view == "vfa":
             mode = icon.get("mode", "toggle")
             hint = {"toggle": "drücken: umschalten", "on": "drücken: ein", "off": "drücken: aus"}[mode]
@@ -519,6 +610,21 @@ class Talent:
         """Zone der Touch-Leiste im Monitor-Stil: (Titel, Wert, Füllgrad, Zusatz, Verlauf, Farbe)."""
         red, blue, orange, white, grey = ((255, 69, 58), (10, 132, 255), (255, 159, 10),
                                           (200, 200, 208), (110, 110, 118))
+        if kind.startswith("talent_volume:"):
+            ident = kind.split(":", 1)[1]
+            ch = self.channel(ident)
+            fail = self.failure(("volume", ident))
+            if not self.online:
+                return "Ton", "offline", 1.0, "", (), grey
+            if ch is None:
+                return "Ton", "kein Kanal", 1.0, fail or "Kanal wählen", (), grey
+            if fail:
+                return ch["name"], "Fehler", 1.0, fail, (), red
+            if ch["muted"]:
+                return ch["name"], "stumm", 1.0, f"{ch['volume']:+.0f} dB", (), red
+            level = meter_fraction(ch["meter"])
+            return (ch["name"], f"{ch['volume']:+.0f} dB", level if ch["meter"] is not None else 1.0,
+                    "", (), orange if level > 0.9 else blue)
         title = {"talent_pgm": "Auf Sendung", "talent_sel": "Du steuerst",
                  "talent_speed": "Tempo", "talent_rec": "Aufnahme"}.get(kind, "")
         if kind == "talent_speed":

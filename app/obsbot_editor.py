@@ -113,6 +113,26 @@ class ObsbotEditorDialog(QDialog):
         self._n.valueChanged.connect(self._update)
         self._form.addRow("Position:", self._n)
 
+        self._channel = QComboBox()                # Tonkanal (Kennung als Daten, Name als Text)
+        self._channel.setMinimumWidth(180)
+        self._channel.currentIndexChanged.connect(self._update)
+        reread = QPushButton("Neu lesen")
+        reread.setObjectName("GhostButton")
+        reread.setToolTip("Tonkanäle aus dem Talent lesen")
+        reread.clicked.connect(self._read_channels)
+        ch_row = QHBoxLayout()
+        ch_row.addWidget(self._channel, 1)
+        ch_row.addWidget(reread)
+        self._ch_box = QWidget()
+        ch_lay = QVBoxLayout(self._ch_box)
+        ch_lay.setContentsMargins(0, 0, 0, 0)
+        ch_lay.setSpacing(3)
+        ch_lay.addLayout(ch_row)
+        self._ch_hint = QLabel("")
+        self._ch_hint.setObjectName("Hint")
+        ch_lay.addWidget(self._ch_hint)
+        self._form.addRow("Tonkanal:", self._ch_box)
+
         self._mode = QComboBox()
         for key, name in P.VFA_MODES:
             self._mode.addItem(name, key)
@@ -225,6 +245,41 @@ class ObsbotEditorDialog(QDialog):
             self._sig_hint.setText("Talent nicht erreichbar. Name des Signals eintippen.")
         self._update()
 
+    def _fill_channels(self, current: str = None):
+        import talent
+        live = talent.get().channels
+        conf = cfg.get().setdefault("talent", {})
+        if live:
+            stored = [[str(k), v["name"]] for k, v in live.items()]
+            if stored != conf.get("channels"):
+                conf["channels"] = stored
+                cfg.save()
+        current = (self._channel.currentData() or "") if current is None else current
+        items = P.channels(live, conf.get("channels") or [], current)
+        self._channel.blockSignals(True)
+        self._channel.clear()
+        for ident, name in items:
+            self._channel.addItem(f"{name} ({ident})", ident)
+        self._select(self._channel, current)
+        self._channel.blockSignals(False)
+        if live:
+            self._ch_hint.setText(f"{len(live)} Tonkanäle aus dem Talent gelesen")
+        elif items:
+            self._ch_hint.setText("Talent gerade nicht erreichbar: letzter bekannter Stand")
+        else:
+            self._ch_hint.setText("Talent nicht erreichbar. Kanäle erscheinen, sobald er antwortet.")
+        self._update()
+
+    def _read_channels(self):
+        import talent
+        talent.get().poll(force=True)
+        self._ch_hint.setText("Talent wird gefragt …")
+        QTimer.singleShot(1500, lambda: self._fill_channels())
+
+    def _channel_name(self) -> str:
+        text = self._channel.currentText()
+        return text.rsplit(" (", 1)[0] if " (" in text else ""
+
     def _read_signals(self):
         import talent
         talent.get().poll(force=True)
@@ -252,6 +307,8 @@ class ObsbotEditorDialog(QDialog):
             self._select(self._fn, sel["cmd"])
             self._n.setValue(int(sel["n"]))
             self._select(self._mode, sel["mode"])
+            self._fill_channels(sel["channel"])
+            self._read_channels()
             for key, cb in self._opts.items():
                 cb.setChecked(key in sel["opts"])
             if sel.get("page"):
@@ -261,9 +318,13 @@ class ObsbotEditorDialog(QDialog):
         elif self._kind == "knob":
             self._select(self._fn, sel["axis"])
             self._select(self._second, sel["press"])
+            self._fill_channels(sel["channel"])
+            self._read_channels()
         else:
             self._select(self._fn, sel["view"])
             self._select(self._second, sel["tap"])
+            self._fill_channels(sel["channel"])
+            self._read_channels()
         self._select(self._cam, sel.get("cam", ""))
         self._auto_label = self._default_label()
         self._label.setText(d.get("label") or "")
@@ -279,13 +340,15 @@ class ObsbotEditorDialog(QDialog):
         cam = self._cam.currentData() or ""
         if self._kind == "button":
             return {"area": area, "cmd": self._fn.currentData(), "signal": self._signal.currentText().strip(),
-                    "n": self._n.value(), "cam": cam, "mode": self._mode.currentData() or "toggle", "page": self._page.currentData() or "",
+                    "n": self._n.value(), "cam": cam, "mode": self._mode.currentData() or "toggle",
+                    "channel": self._channel.currentData() or "", "channel_name": self._channel_name(), "page": self._page.currentData() or "",
                     "opts": {k for k, cb in self._opts.items() if cb.isChecked()}}
         if self._kind == "knob":
             return {"area": area, "axis": self._fn.currentData(), "press": self._second.currentData() or "",
-                    "cam": cam}
+                    "cam": cam, "channel": self._channel.currentData() or "",
+                    "channel_name": self._channel_name()}
         return {"area": area, "view": self._fn.currentData(), "tap": self._second.currentData() or "",
-                "cam": cam}
+                "cam": cam, "channel": self._channel.currentData() or ""}
 
     def _default_label(self) -> str:
         sel = self._sel()
@@ -308,6 +371,7 @@ class ObsbotEditorDialog(QDialog):
             self._form.setRowVisible(self._n, param == "position")
             self._form.setRowVisible(self._cam, param == "cam")
             self._form.setRowVisible(self._mode, param == "mode")
+            self._form.setRowVisible(self._ch_box, param == "channel")
             for key, cb in self._opts.items():
                 self._form.setRowVisible(cb, key in allowed)
             self._form.setRowVisible(self._page, "goto" in allowed and self._opts["goto"].isChecked())
@@ -315,6 +379,9 @@ class ObsbotEditorDialog(QDialog):
             self._form.setRowVisible(self._sig_box, False)
             self._form.setRowVisible(self._n, False)
             self._form.setRowVisible(self._mode, False)
+            self._form.setRowVisible(self._ch_box, area == "talent" and (
+                self._fn.currentData() in ("volume", "talent_volume")
+                or self._second.currentData() == "mute"))
             self._form.setRowVisible(self._cam, area == "tailcam")
             for cb in self._opts.values():
                 self._form.setRowVisible(cb, False)
