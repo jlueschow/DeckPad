@@ -151,12 +151,12 @@ app = BUNDLE(
     name="DeckPad.app",
     icon="assets/DeckPad.icns",
     bundle_identifier="app.deckpad",
-    version="1.0.0",
+    version="0.2.0",
     info_plist={
         "CFBundleName":               "DeckPad",
         "CFBundleDisplayName":        "DeckPad",
-        "CFBundleShortVersionString": "1.0.0",
-        "CFBundleVersion":            "1.0.0",
+        "CFBundleShortVersionString": "0.2.0",
+        "CFBundleVersion":            "0.2.0",
         "NSPrincipalClass":           "NSApplication",
         "NSHighResolutionCapable":    True,
         "LSUIElement":                True,   # Kein Dock-Icon (Menu-Bar-Only)

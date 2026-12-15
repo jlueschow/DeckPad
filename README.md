@@ -31,8 +31,8 @@ selected key below it and the action catalog on the right. Keys can show live st
 
 ## Features
 
-- **Two devices** — AJAZZ AKP03E (6 keys, 3 knobs, 3 navigation keys) and AJAZZ AKP05 (10 keys, 4 knobs,
-  touch strip), detected automatically, each with its own pages
+- **Two devices at the same time** — AJAZZ AKP03E (6 keys, 3 knobs, 3 navigation keys) and AJAZZ AKP05
+  (10 keys, 4 knobs, touch strip), detected automatically, each with its own pages, active page and brightness
 - **Main window like a stream deck editor** — page list with drag & drop, live device preview, inline editor,
   action catalog with search; changes go to the device immediately
 - **Light, dark or follow macOS**
@@ -45,6 +45,14 @@ selected key below it and the action catalog on the right. Keys can show live st
 - **Touch strip live values** — network down/up, CPU and RAM, Claude usage limits (5-hour and weekly, in
   percent, via a Claude Code status line script in `tools/`), each with a history graph
 - **Pages per app** — a page can appear automatically while a given app is in front
+- **Hide pages instead of deleting them** — hidden pages are skipped when paging, in the menu and for the
+  per-app switching, but stay editable and can still be opened from a key ("go to page"), which makes them
+  usable as sub-menus
+- **OBSBOT plugin (built in, can be switched off)** — control an OBSBOT Talent 2 video mixer and OBSBOT Tail 2
+  cameras: program and preview with transitions, fade to black, recording, freeze, screenshot, "video follows
+  audio", streaming, graphics, audio channels with dB and level on the knobs and the strip, camera pan/tilt/zoom
+  and presets, tracking, framing, focus, exposure and white balance. Keys, knobs and strip zones have their
+  own editor with lists read live from the device; three ready-made pages are in the library
 - **Import** of profiles from the AJAZZ / Stream Dock software (`.SDProfile`)
 - **Libraries** — page templates (e.g. "Systemmonitor") and your own saved keys
 - **Menu-bar only**, live event log, auto-reconnect, optional autostart at login
@@ -126,7 +134,7 @@ After launching, **DeckPad** appears in the macOS menu bar.
 ### Main window
 
 - **Pages** — add with `+`, drag to reorder, double-click to rename, right-click for more
-  (duplicate, show automatically for an app, save as template, delete)
+  (hide / show, duplicate, show automatically for an app, save as template, delete)
 - **Keys, knobs, strip zones** — click to edit in the panel below the device, press **Übernehmen** (⌘↩) to apply
 - **Action catalog** — drag an entry onto a key or double-click it
 - **Settings** — gear icon or ⌘, (appearance, device, monitoring, Dante DDM, Home Assistant, plugins)
@@ -167,6 +175,13 @@ livedata.py            # Touch strip live values and history
 icons.py               # Key and strip images (Pillow)
 sdprofile_import.py    # Import of AJAZZ / Stream Dock profiles
 plugins_loader.py      # Loader for private plugins (not part of this repository)
+builtin_plugins.py     # Built-in plugin registry (on/off, page templates, editors)
+obsbot_plugin.py       # OBSBOT plugin: which functions exist, how a choice is stored
+talent.py              # OBSBOT Talent 2: HTTP API and OSC, state, key and strip display
+tailcam.py             # OBSBOT Tail 2: camera settings over HTTP, framing over OSC, camera search
+talentpreview.py       # Live pictures of the Talent scenes on keys
+app/obsbot_editor.py   # Editor for OBSBOT keys, knobs and strip zones
+app/obsbot_settings.py # OBSBOT settings (Talent password, camera addresses)
 keychain.py            # Secrets in the macOS keychain (Home Assistant token)
 DeckPad.spec           # PyInstaller build spec
 ```
@@ -206,6 +221,11 @@ On macOS, HID devices are accessible without special entitlements as long as the
 - **macOS only** — Windows support was prototyped but is not actively maintained  
 - The `.app` bundle is not notarized; macOS Gatekeeper will warn on first launch (right-click → Open to bypass)
 - App icons on buttons require an absolute path to a `.app` bundle
+- A self-built `.app` contains locally generated SF Symbols (Apple artwork, not part of this repository):
+  use it yourself, but do not redistribute it
+- The OBSBOT functions were developed against one Talent 2 (firmware 1.1) and three Tail 2; the Tail 2
+  framing key, streaming start and graphics keys have not been verified on a device
+- Two identical device models at once are not selectable separately yet
 - Dante actions require access to a Dante Domain Manager; radio domains are never changed
 
 ---
