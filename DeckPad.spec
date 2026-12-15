@@ -42,6 +42,9 @@ a = Analysis(
         ("data/library/pages/systemmonitor.json",       "data/library/pages"),
         ("data/library/pages/talent_cameras.json", "data/library/pages"),
         ("data/library/pages/camera_setup.json", "data/library/pages"),
+        ("data/library/pages/obsbot_regie.json", "data/library/pages"),
+        ("data/library/pages/obsbot_kamera.json", "data/library/pages"),
+        ("data/library/pages/obsbot_tail.json", "data/library/pages"),
         # Statuszeile für Claude Code (liefert die Kontingente in Prozent)
         ("tools/claude_limits_statusline.py",           "tools"),
         # SF-Symbol-Icons für Bibliotheks-Buttons
