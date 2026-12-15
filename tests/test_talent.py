@@ -264,6 +264,72 @@ class TalentTest(unittest.TestCase):
         self.assertEqual([c[1]["state"] for c in t._http.calls], [1, 2])
         self.assertIsNone(t.failed)
 
+    def test_preview_then_take_with_effect(self):
+        t = connected()
+        t.run({"cmd": "preview", "name": "Tail 1"})
+        drain(t)
+        self.assertEqual(t._http.calls[0], ("/V1.0/scene/setQuickSwitch", {"state": "off"}))
+        self.assertEqual(t._http.calls[1], ("/V1.0/scene/switchByUUID", {"uuid": "u1"}))
+        t.feed(reply("scene", {"sceneList": [{"name": "Tail 3", "uuid": "u3", "isPGM": True},
+                                             {"name": "Tail 1", "uuid": "u1", "isPreview": True}]}), HOST)
+        self.assertEqual(t.key_state({"view": "preview", "name": "Tail 1"}, "Tail 1")[2:], ("IN DER VORSCHAU", "warn"))
+        self.assertEqual(t.key_state({"view": "take", "effect": "fade", "duration": 500}, "")[1:3],
+                         ("Tail 1", "Überblendung 500"))
+        t._http.calls.clear()
+        t.run({"cmd": "take", "effect": "fade", "duration": 480})
+        drain(t)
+        self.assertEqual([c[0] for c in t._http.calls], [
+            "/V1.0/scene/setTransitionAnimation", "/V1.0/scene/setTransitionDuration",
+            "/V1.0/scene/previewToPGM", "/V1.0/scene/setQuickSwitch"])
+        self.assertEqual(t._http.calls[1][1], {"duration": 500})      # aufs Raster gerundet
+        self.assertEqual(t._http.calls[3][1], {"state": "on"})
+        self.assertEqual(t.program, "Tail 1")
+
+    def test_camera_key_leaves_preview_mode_first(self):
+        t = connected()
+        t.run({"cmd": "preview", "name": "Tail 1"})
+        drain(t)
+        t._http.calls.clear()
+        t.run({"cmd": "camera", "name": "Tail 1"})
+        self.assertEqual(commands(t)[:2], ["/V1.0/scene/setQuickSwitch", "/V1.0/scene/switchByUUID"])
+
+    def test_preview_of_unknown_signal_fails_on_key(self):
+        t = connected()
+        t.run({"cmd": "preview", "name": "Gibt es nicht"})
+        self.assertEqual(t.key_state({"view": "preview", "name": "Gibt es nicht"}, "x")[1:3],
+                         ("Fehler", "unbekanntes Signal"))
+
+    def test_freeze_snapshot_stream_gfx(self):
+        t = connected(state={"isSceneFreezed": True, "streamingStatus": [{"id": 1}]})
+        t.run({"cmd": "freeze", "mode": "off"})
+        t.run({"cmd": "freeze"})
+        t.run({"cmd": "snapshot"})
+        t.run({"cmd": "stream", "mode": "start", "item": "7"})
+        t.run({"cmd": "stream", "mode": "stopall"})
+        t.run({"cmd": "gfx", "mode": "on", "item": "g1"})
+        drain(t)
+        self.assertEqual([(c[0].rsplit("/", 1)[1], c[1]) for c in t._http.calls], [
+            ("unfreeze", {}), ("toggleFreeze", {}), ("screenshot", {}), ("actionById", {"id": "7", "start": "true"}),
+            ("stopAll", {}), ("actionByUUID", {"uuid": "g1", "on": "true"})])
+        t._state_at = 0
+        t.poll(force=True)
+        drain(t)
+        self.assertTrue(t.frozen)
+        self.assertTrue(t.streaming)
+        self.assertEqual(t.key_state({"view": "stream"}, "Streaming")[1:], ("SENDET", "halten = stoppen", "bad"))
+        self.assertEqual(t.key_state({"view": "freeze"}, "Standbild")[1], "AN")
+
+    def test_stream_without_server_fails_on_key(self):
+        t = connected()
+        t.run({"cmd": "stream", "mode": "start"})
+        self.assertEqual(t.key_state({"view": "stream"}, "x")[1:3], ("Fehler", "kein Server"))
+
+    def test_item_lists_are_parsed_loosely(self):
+        self.assertEqual(talent.parse_items({"serverList": [{"id": 5, "name": "RTMP"}, {"name": "x"}, 3]},
+                                            "serverList"), {"5": "RTMP"})
+        self.assertEqual(talent.parse_items({"gfxList": [{"uuid": "u", "title": "Bauchbinde"}]}, "gfxList"),
+                         {"u": "Bauchbinde"})
+
     def test_strip_shows_db_and_meter(self):
         t = self._with_channel(meter=-6)
         title, value, frac, *_ = t.strip("talent_volume:512")

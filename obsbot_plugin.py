@@ -35,6 +35,12 @@ KEYS = {
         ("record",    "Aufnahme starten/stoppen",    "record",    None,       ("guard",),         "Aufnahme"),
         ("vfa",       "Bild folgt Ton (VFA)",        "vfa",       "mode",     (),                 "VFA"),
         ("mute",      "Tonkanal stumm schalten",     "mute",      "channel",  (),                 "Stumm"),
+        ("preview",   "Vorschau wählen (ohne Sendung)", "preview", "signal",  (),                 ""),
+        ("take",      "Vorschau übernehmen",         "take",      "transition", ("guard",),       "Übernehmen"),
+        ("freeze",    "Standbild (Bild einfrieren)",  "freeze",    "mode",     (),                 "Standbild"),
+        ("snapshot",  "Bild der Sendung speichern",   "snapshot",  None,       (),                 "Screenshot"),
+        ("stream",    "Streaming starten/stoppen",    "stream",    "stream",   ("guard",),         "Streaming"),
+        ("gfx",       "Grafik ein-/ausblenden",       "gfx",       "gfx",      (),                 ""),
         ("live",      "Live-Bild an/aus",            "live",      None,       (),                 "Live-Bild"),
         ("autofocus", "Autofokus",                   "autofocus", None,       (),                 "Autofokus"),
         ("home",      "Grundstellung",               "home",      None,       (),                 "Grundstellung"),
@@ -50,6 +56,7 @@ KEYS = {
         ("balance",    "Weißabgleich",               "balance",   "cam",      (),                 "Weißabgl."),
         ("style",      "Bildstil",                   "style",     "cam",      (),                 "Bildstil"),
         ("hdr",        "HDR",                        "hdr",       "cam",      (),                 "HDR"),
+        ("frame",      "Bildausschnitt (Auto-Zoom)", "frame",     "frame",    (),                 "Ausschnitt"),
         ("match",      "Angleichen",                 "match",     "cam",      ("guard",),         "Angleichen"),
     ],
 }
@@ -94,6 +101,19 @@ STRIP_TAPS = {
 
 # Wirkung der VFA-Taste (gleiche Liste wie talent.VFA_MODES)
 VFA_MODES = (("toggle", "Umschalten"), ("on", "Einschalten"), ("off", "Ausschalten"))
+STREAM_MODES = (("toggle", "Starten/Stoppen"), ("start", "Starten"), ("stop", "Stoppen"),
+                ("stopall", "Alle Streams stoppen"))
+ALL_MODES = dict(VFA_MODES + STREAM_MODES)
+# Welche Wahlliste zu welchem Parameter gehört (Editor und Speichern)
+MODE_LISTS = {"mode": VFA_MODES, "gfx": VFA_MODES, "stream": STREAM_MODES}
+
+# Übergangseffekte (gleiche Liste wie talent.EFFECTS) und Dauer in ms (0 = wie am Talent eingestellt)
+EFFECTS = (("", "Wie am Talent eingestellt"), ("cut", "Schnitt"), ("fade", "Überblendung"),
+           ("dip", "Abblenden und Aufblenden"), ("wipe", "Wischblende"))
+DURATION_MAX, DURATION_STEP = 2000, 50
+# Bildausschnitt der Tail 2 (gleiche Liste wie tailcam.FRAMES)
+FRAMES = ((0, "Kein"), (1, "Nahaufnahme"), (2, "Halbkörper"), (3, "Über den Knien"),
+          (4, "Nine Head"), (5, "Ganzkörper"), (6, "Totale 1"), (7, "Totale 2"))
 
 TYPES = PLUGIN["types"]
 
@@ -136,7 +156,8 @@ def owns(kind: str, data: dict) -> bool:
 
 def default_button() -> dict:
     return {"area": "talent", "cmd": "camera", "signal": "", "n": 1, "cam": "", "opts": set(),
-            "page": "", "mode": "toggle", "channel": ""}
+            "page": "", "mode": "toggle", "channel": "",
+            "effect": "", "duration": 0, "frame": 0, "item": "", "item_name": ""}
 
 
 def parse_button(btn: dict) -> dict:
@@ -158,8 +179,14 @@ def parse_button(btn: dict) -> dict:
     sel["n"] = int(main.get("n") or icon.get("n") or 1)
     sel["cam"] = main.get("cam") or icon.get("cam") or ""
     mode = main.get("mode") or icon.get("mode")
-    sel["mode"] = mode if mode in dict(VFA_MODES) else "toggle"
+    sel["mode"] = mode if mode in ALL_MODES else "toggle"
+    sel["item"] = _channel(main.get("item", icon.get("item")))
     sel["channel"] = _channel(main.get("channel", icon.get("channel")))
+    sel["frame"] = int(main.get("n", icon.get("n", 0)) or 0) if main.get("cmd") == "frame" or \
+        icon.get("view") == "frame" else 0
+    effect = main.get("effect", icon.get("effect", ""))
+    sel["effect"] = effect if effect in dict(EFFECTS) else ""
+    sel["duration"] = max(0, min(DURATION_MAX, int(main.get("duration") or icon.get("duration") or 0)))
     if long_action.get("type") == "talent" and long_action.get("cmd") == "store":
         sel["opts"].add("store")
     if long_action.get("type") == "tailcam" and long_action.get("cmd") == "focus_manual":
@@ -182,11 +209,25 @@ def build_button(sel: dict):
         action["name"] = icon["name"] = sel.get("signal", "")
     elif param == "position":
         action["n"] = icon["n"] = int(sel.get("n") or 1)
+    elif param == "frame":
+        action["n"] = icon["n"] = int(sel.get("frame") or 0)
+        if sel.get("cam"):
+            action["cam"] = icon["cam"] = sel["cam"]
+    elif param == "transition":
+        effect = sel.get("effect") if sel.get("effect") in dict(EFFECTS) else ""
+        duration = max(0, min(DURATION_MAX, int(sel.get("duration") or 0)))
+        for target in (action, icon):
+            if effect:
+                target["effect"] = effect
+            if duration:
+                target["duration"] = duration
     elif param == "channel":
         action["channel"] = icon["channel"] = _channel_value(sel.get("channel"))
-    elif param == "mode":
-        mode = sel.get("mode") if sel.get("mode") in dict(VFA_MODES) else "toggle"
+    elif param in MODE_LISTS:
+        mode = sel.get("mode") if sel.get("mode") in dict(MODE_LISTS[param]) else "toggle"
         action["mode"] = icon["mode"] = mode
+        if param in ("stream", "gfx") and sel.get("item") not in (None, "") and mode != "stopall":
+            action["item"] = icon["item"] = str(sel["item"])
     elif param == "cam" and sel.get("cam"):
         action["cam"] = icon["cam"] = sel["cam"]
     long_action = None
@@ -209,10 +250,17 @@ def button_label(sel: dict) -> str:
         return sel.get("signal", "")
     if spec[3] == "position":
         return f"Position {int(sel.get('n') or 1)}"
+    if spec[3] == "frame":
+        return dict(FRAMES).get(int(sel.get("frame") or 0), "Ausschnitt")
+    if spec[3] == "transition":
+        return "Übernehmen"
     if spec[3] == "channel":
         return sel.get("channel_name") or "Stumm"
-    if spec[3] == "mode":
-        return {"on": "VFA an", "off": "VFA aus"}.get(sel.get("mode"), "VFA")
+    if spec[3] == "gfx":
+        return sel.get("item_name") or "Grafik"
+    if spec[3] in ("mode", "stream"):
+        suffix = {"on": " an", "off": " aus", "start": " an", "stop": " aus", "stopall": " alle aus"}
+        return spec[5] + suffix.get(sel.get("mode"), "")
     return spec[5]
 
 

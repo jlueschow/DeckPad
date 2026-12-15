@@ -51,6 +51,11 @@ STATE_PATH = "/mwapi/statemachine"
 VOLUME_PATH = "/V1.0/volume/getConfig"
 DB_MIN, DB_MAX = -40.0, 10.0        # Bereich des Talent
 DB_STEP = 1.0                       # dB je Rastschritt am Regler
+EFFECTS = (("", "Wie eingestellt"), ("cut", "Schnitt"), ("fade", "Überblendung"),
+           ("dip", "Abblenden und Aufblenden"), ("wipe", "Wischblende"))
+DURATION_MIN, DURATION_MAX, DURATION_STEP = 50, 2000, 50      # ms, wie im Stream-Deck-Plugin
+STREAM_MODES = (("toggle", "Starten/Stoppen"), ("start", "Starten"), ("stop", "Stoppen"),
+                ("stopall", "Alle Streams stoppen"))
 VFA_MODES = (("toggle", "Umschalten"), ("on", "Einschalten"), ("off", "Ausschalten"))
 
 # Bewegungen über HTTP (gleiche Schlüssel wie MOVES)
@@ -146,6 +151,25 @@ def parse_channels(answer: dict) -> dict:
     return channels
 
 
+def parse_items(answer: dict, list_key: str) -> dict:
+    """{Kennung: Name} aus einer Liste des Talent (Stream-Server, Grafiken). Fehlende Felder werden übergangen."""
+    items = {}
+    for entry in answer.get(list_key) or []:
+        if not isinstance(entry, dict):
+            continue
+        ident = entry.get("uuid", entry.get("id"))
+        name = entry.get("name") or entry.get("title")
+        if ident not in (None, "") and name:
+            items[str(ident)] = str(name)
+    return items
+
+
+def clamp_duration(ms) -> int:
+    """Dauer auf den Bereich und das Raster des Talent bringen."""
+    ms = max(DURATION_MIN, min(DURATION_MAX, int(ms)))
+    return DURATION_MIN + round((ms - DURATION_MIN) / DURATION_STEP) * DURATION_STEP
+
+
 def meter_fraction(meter):
     """Pegel als Anteil 0..1. Werte bis 0 gelten als dBFS (−60 bis 0), Werte von 0 bis 1 als linear."""
     if meter is None:
@@ -213,6 +237,12 @@ class Talent:
         self._http = http or http_post
         self._get = get or http_get
         self._state_at = 0.0
+        self.servers: dict = {}      # Stream-Server: Kennung -> Name
+        self.gfx: dict = {}          # Grafiken: Kennung -> Name
+        self.frozen = None           # True/False, None solange unbekannt
+        self.streaming = None        # True, wenn mindestens ein Stream sendet
+        self.snapped = None          # (gelungen, Zeitpunkt) des letzten Screenshots
+        self._refreshes = 0
         self._before: dict = {}      # Kanal -> Zustand vor „stumm“ (0 an, 2 folgt dem Bild)
         self.channels: dict = {}     # Tonkanäle des Talent (siehe parse_channels)
         self.vfa = None              # True/False, None solange der Talent den Zustand nicht meldet
@@ -229,6 +259,8 @@ class Talent:
         self._timers: dict = {}
         self.host = None
         self.program = ""
+        self.preview = ""            # Szene in der Vorschau (gleich der Sendung, wenn keine gewählt ist)
+        self.preview_mode = False    # True: DeckPad hat den Schnellschalter für die Vorschau ausgeschaltet
         self.scene_ids: dict = {}    # Szenenname -> Kennung (für die Vorschaubilder)
         self.devices: list = []      # [{"id": ..., "layerName": ...}]
         self.recording = False
@@ -308,7 +340,18 @@ class Talent:
     def _refresh_state(self):
         """Gerätezustand lesen, der nicht per OSC kommt (läuft im Befehls-Thread)."""
         if self.host:
-            found = find_flag(self._get(self.host, STATE_PATH), "vfa")
+            state = self._get(self.host, STATE_PATH)
+            found = find_flag(state, "vfa")
+            frozen = find_flag(state, "freez")
+            if frozen is not None:
+                self.frozen = frozen
+            if "streamingStatus" in state:
+                self.streaming = bool(state["streamingStatus"])
+            self._refreshes += 1
+            if self._refreshes % 5 == 1:         # Listen ändern sich selten
+                self.servers = parse_items(self._get(self.host, "/V1.0/stream/getStreamServersList"), "serverList") \
+                    or self.servers
+                self.gfx = parse_items(self._get(self.host, "/V1.0/gfx/getGFXList"), "gfxList") or self.gfx
             self.channels = parse_channels(self._get(self.host, VOLUME_PATH)) or self.channels
             if found is not None:        # meldet der Talent nichts, bleibt der letzte bekannte Stand
                 self.vfa = found
@@ -325,6 +368,8 @@ class Talent:
         if area == "scene":
             self.program = next((s.get("name", "") for s in payload.get("sceneList", [])
                                  if s.get("isPGM")), "")
+            self.preview = next((s.get("name", "") for s in payload.get("sceneList", [])
+                                 if s.get("isPreview")), "")
             self.scene_ids = {s.get("name", ""): s.get("uuid", "") for s in payload.get("sceneList", [])}
         elif area == "ptzDeviceList":
             self.devices = payload.get("deviceList", [])
@@ -391,6 +436,8 @@ class Talent:
     def switch_to(self, name: str, key=None, done=None) -> bool:
         """Szene auf Sendung schalten (per Kennung, sonst per Name über OSC)."""
         uuid = self.scene_ids.get(name, "")
+        if self.preview_mode:                    # sonst würde die Szene nur in die Vorschau gehen
+            self._quick_switch(True)
 
         def _done(ok):
             if ok:
@@ -442,6 +489,42 @@ class Talent:
                 want = (not self.vfa) if mode == "toggle" else mode == "on"
                 self._do(("vfa",), "/V1.0/vfa/enable", {"enable": "true" if want else "false"},
                          ("/vfa/enable", int(want)), self._vfa_done(want))
+        elif cmd == "freeze":
+            mode = action.get("mode", "toggle")
+            path, osc_addr = {"toggle": ("/V1.0/scene/toggleFreeze", "/scene/freezeToggle"),
+                              "on": ("/V1.0/scene/freeze", "/scene/freeze"),
+                              "off": ("/V1.0/scene/unfreeze", "/scene/unfreeze")}.get(mode, (None, None))
+            if path:
+                def _frozen(ok, mode=mode):
+                    if ok:
+                        self.frozen = (not self.frozen) if mode == "toggle" else mode == "on"
+                self._do(("freeze",), path, None, (osc_addr,), _frozen)
+        elif cmd == "snapshot":
+            self.snapped = (None, time.monotonic())
+            self._do(("snapshot",), "/V1.0/record/screenshot", None, ("/record/screenshot",),
+                     lambda ok: setattr(self, "snapped", (ok, time.monotonic())))
+        elif cmd == "stream":
+            mode, ident = action.get("mode", "toggle"), str(action.get("item", ""))
+            if mode == "stopall":
+                self._do(("stream",), "/V1.0/stream/stopAll", None, None)
+            elif not ident:
+                self.failed = (("stream",), "kein Server", time.monotonic())
+            else:
+                params = {"id": ident} if mode == "toggle" else {"id": ident, "start": "true" if mode == "start" else "false"}
+                self._do(("stream",), "/V1.0/stream/actionById", params, None)
+        elif cmd == "gfx":
+            mode, ident = action.get("mode", "toggle"), str(action.get("item", ""))
+            name = self.gfx.get(ident) or action.get("name", "")
+            if not ident and not name:
+                self.failed = (("gfx",), "keine Grafik", time.monotonic())
+            else:
+                params = {"uuid": ident} if mode == "toggle" else {"uuid": ident, "on": "true" if mode == "on" else "false"}
+                osc_cmd = {"toggle": "switchByName", "on": "showByName", "off": "dismissByName"}.get(mode, "switchByName")
+                self._do(("gfx",), "/V1.0/gfx/actionByUUID" if ident else None, params, (f"/gfx/{osc_cmd}", name))
+        elif cmd == "preview":
+            self.to_preview(action.get("name", ""), ("preview", action.get("name", "")))
+        elif cmd == "take":
+            self.take(action.get("effect", ""), int(action.get("duration") or 0), ("take",))
         elif cmd == "mute":
             self.toggle_mute(action.get("channel"))
         elif cmd == "ftb":
@@ -515,6 +598,39 @@ class Talent:
         self._do(("volume", ident), "/V1.0/volume/setState", {"type": int(ident), "state": state},
                  ("/audioMixer/setAudioState", int(ident), state), _done)
 
+    def _quick_switch(self, on: bool):
+        """Schnellschalter: an = Szenenwahl schaltet sofort, aus = Szenenwahl geht in die Vorschau."""
+        self.preview_mode = not on
+        self._do(None, "/V1.0/scene/setQuickSwitch", {"state": "on" if on else "off"},
+                 ("/scene/setQuickSwitch", "on" if on else "off"))
+
+    def to_preview(self, name: str, key=None):
+        """Szene in die Vorschau legen, ohne die Sendung zu ändern."""
+        uuid = self.scene_ids.get(name, "")
+        if not uuid:
+            self.failed = (key, "unbekanntes Signal", time.monotonic())
+            return
+        self._quick_switch(False)
+        self._do(key, "/V1.0/scene/switchByUUID", {"uuid": uuid}, ("/scene/switchByName", name))
+
+    def take(self, effect: str = "", duration: int = 0, key=None):
+        """Vorschau auf Sendung nehmen, optional mit Effekt und Dauer (ms), danach wieder direkt schalten."""
+        if effect:
+            self._do(None, "/V1.0/scene/setTransitionAnimation", {"name": effect},
+                     ("/scene/setTransitionAnimation", effect))
+        if duration:
+            ms = clamp_duration(duration)
+            self._do(None, "/V1.0/scene/setTransitionDuration", {"duration": ms},
+                     ("/scene/setTransitionDuration", ms))
+        target = self.preview
+
+        def _done(ok):
+            if ok and target:
+                self.program = target
+        self._do(key, "/V1.0/scene/previewToPGM", None, ("/scene/previewToPGM",), _done)
+        if self.preview_mode:
+            self._quick_switch(True)
+
     def _vfa_done(self, want):
         def _done(ok):
             if ok and want is not None:
@@ -556,7 +672,10 @@ class Talent:
         view, name, n = icon.get("view", ""), icon.get("name", ""), icon.get("n")
         title, value = {"camera": ("Kamera", label), "prepare": ("Nur steuern", "AUS"),
                         "ftb": ("Programm", label), "live": (label, "AUS"), "preset": (f"Position {n}", label),
-                        "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label), "mute": ("Ton", label)}.get(view, ("", label))
+                        "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label), "mute": ("Ton", label), "preview": ("Vorschau", label),
+                        "take": ("Übernehmen", label), "freeze": ("Standbild", label),
+                        "snapshot": ("Screenshot", label), "stream": ("Streaming", label),
+                        "gfx": ("Grafik", label)}.get(view, ("", label))
         if view == "live":
             import talentpreview
             if not talentpreview.enabled():
@@ -571,7 +690,8 @@ class Talent:
             if self.stored[2]:
                 return title, "Gemerkt", f"für {self.stored[1]}", "on"
             return title, "Fehler", self.failure(("preset", n)) or "nicht gespeichert", "bad"
-        fail = self.failure({"camera": ("camera", name), "preset": ("preset", n)}.get(view, (view,)))
+        fail = self.failure({"camera": ("camera", name), "preset": ("preset", n), "freeze": ("freeze",),
+                             "preview": ("preview", name)}.get(view, (view,)))
         if fail:
             return title, "Fehler", fail, "bad"
         if not self.online:
@@ -590,6 +710,39 @@ class Talent:
             if self.recording:
                 return title, self.rec_time, "halten = Stopp", "bad"
             return title, "AUS", "halten = Start", "off"
+        if view == "freeze":
+            if self.frozen is None:
+                return title, value, "drücken: Standbild", "off"
+            return title, "AN" if self.frozen else "AUS", "Bild eingefroren" if self.frozen else "drücken: einfrieren", \
+                "warn" if self.frozen else "off"
+        if view == "snapshot":
+            if self.snapped and time.monotonic() - self.snapped[1] < SAVED_FOR:
+                if self.snapped[0] is None:
+                    return title, "…", "speichert", "warn"
+                if self.snapped[0]:
+                    return title, "Gespeichert", "Bild der Sendung", "on"
+            return title, value, "Bild der Sendung", "off"
+        if view == "stream":
+            if self.streaming is None:
+                return title, value, "halten = senden/stoppen", "off"
+            return (title, "SENDET", "halten = stoppen", "bad") if self.streaming \
+                else (title, "AUS", "halten = starten", "off")
+        if view == "gfx":
+            ident = str(icon.get("item", ""))
+            return title, self.gfx.get(ident) or value or "–", "drücken: ein/aus", "off"
+        if view == "preview":
+            if not self.online:
+                return title, value, "offline", "unknown"
+            if self.preview == name and self.program != name:
+                return title, value, "IN DER VORSCHAU", "warn"
+            if self.program == name:
+                return title, value, "AUF SENDUNG", "bad"
+            return title, value, "drücken: Vorschau", "off"
+        if view == "take":
+            effect = dict(EFFECTS).get(icon.get("effect", ""), "")
+            if self.preview and self.preview != self.program:
+                return title, self.preview, f"{effect or 'Übergang'} {icon.get('duration') or ''}".strip(), "warn"
+            return title, "–", "keine Vorschau", "off"
         if view == "mute":
             ch = self.channel(icon.get("channel"))
             if ch is None:

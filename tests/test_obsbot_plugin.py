@@ -122,6 +122,44 @@ class Choices(unittest.TestCase):
         self.assertEqual(P.channels({512: {"name": "MIC 1"}}, [], "9"), [("512", "MIC 1"), ("9", "Kanal 9")])
         self.assertEqual(P.channels({}, [["3", "PROGRAM"]]), [("3", "PROGRAM")])
 
+    def test_take_key_roundtrip(self):
+        sel = P.default_button()
+        sel.update(cmd="take", effect="wipe", duration=300)
+        icon, action, _ = P.build_button(sel)
+        self.assertEqual(action, {"type": "talent", "cmd": "take", "effect": "wipe", "duration": 300})
+        back = P.parse_button({"icon": icon, "action": action})
+        self.assertEqual((back["cmd"], back["effect"], back["duration"]), ("take", "wipe", 300))
+        sel.update(effect="", duration=0)
+        self.assertEqual(P.build_button(sel)[1], {"type": "talent", "cmd": "take"})
+
+    def test_frame_key_roundtrip(self):
+        sel = P.default_button()
+        sel.update(area="tailcam", cmd="frame", frame=5, cam="Tail 2")
+        icon, action, _ = P.build_button(sel)
+        self.assertEqual(action, {"type": "tailcam", "cmd": "frame", "n": 5, "cam": "Tail 2"})
+        back = P.parse_button({"icon": icon, "action": action})
+        self.assertEqual((back["cmd"], back["frame"], back["cam"]), ("frame", 5, "Tail 2"))
+        self.assertEqual(P.button_label(back), "Ganzkörper")
+
+    def test_stream_and_gfx_keys_roundtrip(self):
+        sel = P.default_button()
+        sel.update(cmd="stream", mode="start", item="7", opts={"guard"})
+        icon, action, long_action = P.build_button(sel)
+        self.assertIsNone(action)
+        self.assertEqual(long_action, {"type": "talent", "cmd": "stream", "mode": "start", "item": "7"})
+        back = P.parse_button({"icon": icon, "long_action": long_action})
+        self.assertEqual((back["cmd"], back["mode"], back["item"], "guard" in back["opts"]),
+                         ("stream", "start", "7", True))
+        sel.update(cmd="gfx", mode="off", item="g1", item_name="Bauchbinde", opts=set())
+        icon, action, _ = P.build_button(sel)
+        self.assertEqual(action, {"type": "talent", "cmd": "gfx", "mode": "off", "item": "g1"})
+        self.assertEqual(P.button_label(P.parse_button({"icon": icon, "action": action})), "Grafik")
+        sel.update(cmd="stream", mode="stopall", item="7", opts=set())
+        self.assertNotIn("item", P.build_button(sel)[1])
+        sel.update(cmd="freeze", mode="on")
+        self.assertEqual(P.build_button(sel)[1], {"type": "talent", "cmd": "freeze", "mode": "on"})
+        self.assertEqual(P.button_label(sel), "Standbild an")
+
     def test_signals(self):
         self.assertEqual(P.signals(["A", "B"], ["X"], "B"), ["A", "B"])
         self.assertEqual(P.signals([], ["X"], "Y"), ["X", "Y"])

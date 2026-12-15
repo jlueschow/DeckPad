@@ -44,6 +44,10 @@ VALUES = (("luma", "Helligkeit"), ("contrast", "Kontrast"), ("saturation", "Sät
 EV_STEPS = (-3, -2.7, -2.3, -2, -1.7, -1.3, -1, -0.7, -0.3, 0, 0.3, 0.7, 1, 1.3, 1.7, 2, 2.3, 2.7, 3)
 POSTS = {"exposure": "image_exposure", "balance": "image_balance", "screen": "image_screen",
          "focus": "image_af"}
+# Bildausschnitt der Tail 2 (OSC SetAutoZoom, Herstellerdatei): Wert, Name
+FRAMES = ((0, "Kein"), (1, "Nahaufnahme"), (2, "Halbkörper"), (3, "Über den Knien"),
+          (4, "Nine Head"), (5, "Ganzkörper"), (6, "Totale 1"), (7, "Totale 2"))
+OSC_PORT = 57110
 FLASH_FOR = 2.5
 ACTIVE_FOR = 4.0        # nur Kameras abfragen, deren Seite gerade angezeigt wird
 
@@ -56,10 +60,6 @@ class OffAir(Exception):
     """Über den Talent ist nur die Kamera auf Sendung erreichbar."""
 
 
-def read_ws_message(host: str, timeout: float = 3.0, port: int = 80, cookie: str = "") -> dict:
-    """Verbindet sich mit ws://host/ws/, liest eine Statusmeldung und trennt wieder."""
-    key = base64.b64encode(os.urandom(16)).decode()
-    with socket.create_connection((host, port), timeout=timeout) as s:
 def _dns_sd(args: list, seconds: float) -> str:
     """dns-sd läuft endlos: nach der Wartezeit abbrechen und die bisherige Ausgabe nehmen."""
     try:
@@ -94,6 +94,10 @@ def find_cameras() -> dict:
     return found
 
 
+def read_ws_message(host: str, timeout: float = 3.0, port: int = 80, cookie: str = "") -> dict:
+    """Verbindet sich mit ws://host/ws/, liest eine Statusmeldung und trennt wieder."""
+    key = base64.b64encode(os.urandom(16)).decode()
+    with socket.create_connection((host, port), timeout=timeout) as s:
         head = (f"GET /ws/ HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n")
         if cookie:
@@ -205,6 +209,20 @@ class Camera:
         self.problem = ""
 
 
+def osc_send(host: str, address: str, *args) -> bool:
+    """Ein OSC-Befehl direkt an die Kamera (UDP, Port 57110, ohne Antwort)."""
+    import talent
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(talent.encode(address, *args), (host, OSC_PORT))
+        return True
+    except OSError as e:
+        log(f"tailcam ✗ OSC an {host}: {e}")
+        return False
+    finally:
+        sock.close()
+
+
 def _next(options, current):
     keys = [k for k, _ in options]
     return keys[(keys.index(current) + 1) % len(keys)] if current in keys else keys[0]
@@ -222,6 +240,7 @@ class TailCams:
     def __init__(self, hosts: dict, password_fn):
         self.cams = {n: Camera(n, h, password_fn) for n, h in hosts.items() if h}
         self.current = next(iter(self.cams), "")   # Kamera der Seite "Kamera einrichten"
+        self.frames: dict = {}               # zuletzt gesendeter Bildausschnitt je Kamera
         self.value_index = 0                 # Regler 3: Helligkeit / Kontrast / Sättigung
         self.flash = None                    # (Kamera, gelungen, Zeitpunkt) nach "Angleichen"
         self.asked: dict = {}                # Kamera -> Zeitpunkt des letzten "Verfolgen ein"
@@ -376,7 +395,7 @@ class TailCams:
         if ready and cam.via == "talent" and not self._on_air(name):
             log(f"tailcam ✗ {name}: über den Talent nur auf Sendung, verworfen: {cmd}")
             return
-        if not ready or (cam.via == "talent" and cmd in IMAGE_CMDS):
+        if not ready or (cam.via == "talent" and cmd in IMAGE_CMDS + ("frame",)):
             log(f"tailcam ✗ {name}: {'nur im Dante-Netz' if ready else 'noch nicht bereit'}, "
                 f"verworfen: {cmd}")
             if cmd == "match":
@@ -427,6 +446,11 @@ class TailCams:
             self._call(cam, "POST", "image_hdr", {"enable": enable})
         elif cmd == "match":
             self._match(cam)
+        elif cmd == "frame":
+            n = int(action.get("n", 0))
+            if osc_send(cam.host, "/OBSBOT/Camera/Tail2/SetAutoZoom", n):
+                self.frames[name] = n
+                self.asked[name] = time.monotonic()
 
     def _run_via_talent(self, cam: Camera, cmd: str):
         st = cam.status
@@ -568,6 +592,11 @@ class TailCams:
         if view == "hdr":
             on = bool(img.get("hdr", {}).get("enable"))
             return (label, "AN", "drücken: aus", "on") if on else (label, "AUS", "drücken: an", "off")
+        if view == "frame":
+            n = icon.get("n", 0)
+            shown = self.frames.get(name)           # die Kamera meldet den Ausschnitt nicht zurück
+            return (label, _name_of(FRAMES, n), "gesendet" if shown == n else "drücken: setzen",
+                    "on" if shown == n else "off")
         if view == "match":
             return label, "Alle 3", "halten = kopieren", "warn"
         return label, "", "", "off"

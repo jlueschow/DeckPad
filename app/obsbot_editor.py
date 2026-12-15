@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 import obsbot_plugin as P
+from obsbot_plugin import MODE_LISTS
 from app.editors import request_switch
 from config.config_manager import cfg
 
@@ -132,6 +133,40 @@ class ObsbotEditorDialog(QDialog):
         self._ch_hint.setObjectName("Hint")
         ch_lay.addWidget(self._ch_hint)
         self._form.addRow("Tonkanal:", self._ch_box)
+
+        self._item = QComboBox()                   # Stream-Server oder Grafik, je nach Funktion
+        self._item.setMinimumWidth(180)
+        self._item.currentIndexChanged.connect(self._update)
+        self._item_hint = QLabel("")
+        self._item_hint.setObjectName("Hint")
+        self._item_hint.setWordWrap(True)
+        item_box = QWidget()
+        item_lay = QVBoxLayout(item_box)
+        item_lay.setContentsMargins(0, 0, 0, 0)
+        item_lay.setSpacing(3)
+        item_lay.addWidget(self._item)
+        item_lay.addWidget(self._item_hint)
+        self._item_box = item_box
+        self._form.addRow("Auswahl:", item_box)
+
+        self._frame = QComboBox()
+        for key, name in P.FRAMES:
+            self._frame.addItem(name, key)
+        self._frame.currentIndexChanged.connect(self._update)
+        self._form.addRow("Ausschnitt:", self._frame)
+
+        self._effect = QComboBox()
+        for key, name in P.EFFECTS:
+            self._effect.addItem(name, key)
+        self._effect.currentIndexChanged.connect(self._update)
+        self._form.addRow("Effekt:", self._effect)
+        self._duration = QSpinBox()
+        self._duration.setRange(0, P.DURATION_MAX)
+        self._duration.setSingleStep(P.DURATION_STEP)
+        self._duration.setSuffix(" ms")
+        self._duration.setSpecialValueText("wie am Talent eingestellt")
+        self._duration.valueChanged.connect(self._update)
+        self._form.addRow("Dauer:", self._duration)
 
         self._mode = QComboBox()
         for key, name in P.VFA_MODES:
@@ -276,6 +311,28 @@ class ObsbotEditorDialog(QDialog):
         self._ch_hint.setText("Talent wird gefragt …")
         QTimer.singleShot(1500, lambda: self._fill_channels())
 
+    def _fill_items(self, kind: str, current: str = None):
+        """Stream-Server ("stream") oder Grafiken ("gfx") aus dem Talent; Zwischenspeicher als Rückfall."""
+        import talent
+        live = dict(talent.get().servers if kind == "stream" else talent.get().gfx)
+        conf = cfg.get().setdefault("talent", {})
+        key = "servers" if kind == "stream" else "gfx_list"
+        if live and [[k, v] for k, v in live.items()] != conf.get(key):
+            conf[key] = [[k, v] for k, v in live.items()]
+            cfg.save()
+        current = (self._item.currentData() or "") if current is None else current
+        items = P.channels({k: {"name": v} for k, v in live.items()}, conf.get(key) or [], current)
+        self._item.blockSignals(True)
+        self._item.clear()
+        for ident, name in items:
+            self._item.addItem(name, ident)
+        self._select(self._item, current)
+        self._item.blockSignals(False)
+        what = "Stream-Servern" if kind == "stream" else "Grafiken"
+        self._item_hint.setText(f"{len(live)} aus dem Talent gelesen" if live else
+                                f"Keine {what} gelesen. Im Talent anlegen, dann „Neu lesen“ (Funktion neu wählen).")
+        self._item_kind = kind
+
     def _channel_name(self) -> str:
         text = self._channel.currentText()
         return text.rsplit(" (", 1)[0] if " (" in text else ""
@@ -306,7 +363,16 @@ class ObsbotEditorDialog(QDialog):
         if self._kind == "button":
             self._select(self._fn, sel["cmd"])
             self._n.setValue(int(sel["n"]))
+            spec = next((k for k in P.KEYS[sel["area"]] if k[0] == sel["cmd"]), None)
+            if spec and spec[3] in MODE_LISTS:      # Wirkungsliste vor der Auswahl passend füllen
+                self._mode.clear()
+                for key, name in MODE_LISTS[spec[3]]:
+                    self._mode.addItem(name, key)
             self._select(self._mode, sel["mode"])
+            self._select(self._effect, sel["effect"])
+            self._select(self._frame, sel["frame"])
+            self._load_item = sel["item"]
+            self._duration.setValue(int(sel["duration"]))
             self._fill_channels(sel["channel"])
             self._read_channels()
             for key, cb in self._opts.items():
@@ -341,6 +407,8 @@ class ObsbotEditorDialog(QDialog):
         if self._kind == "button":
             return {"area": area, "cmd": self._fn.currentData(), "signal": self._signal.currentText().strip(),
                     "n": self._n.value(), "cam": cam, "mode": self._mode.currentData() or "toggle",
+                    "frame": self._frame.currentData() or 0, "item": self._item.currentData() or "",
+                    "item_name": self._item.currentText(), "effect": self._effect.currentData() or "", "duration": self._duration.value(),
                     "channel": self._channel.currentData() or "", "channel_name": self._channel_name(), "page": self._page.currentData() or "",
                     "opts": {k for k, cb in self._opts.items() if cb.isChecked()}}
         if self._kind == "knob":
@@ -369,8 +437,25 @@ class ObsbotEditorDialog(QDialog):
             param, allowed = (spec[3], spec[4]) if spec else (None, ())
             self._form.setRowVisible(self._sig_box, param == "signal")
             self._form.setRowVisible(self._n, param == "position")
-            self._form.setRowVisible(self._cam, param == "cam")
-            self._form.setRowVisible(self._mode, param == "mode")
+            self._form.setRowVisible(self._cam, param in ("cam", "frame"))
+            self._form.setRowVisible(self._frame, param == "frame")
+            self._form.setRowVisible(self._item_box, param in ("stream", "gfx"))
+            if param in MODE_LISTS:                 # Liste der Wirkungen passend zur Funktion
+                wanted = [k for k, _ in MODE_LISTS[param]]
+                if [self._mode.itemData(i) for i in range(self._mode.count())] != wanted:
+                    keep = self._mode.currentData()
+                    self._mode.blockSignals(True)
+                    self._mode.clear()
+                    for key, name in MODE_LISTS[param]:
+                        self._mode.addItem(name, key)
+                    self._select(self._mode, keep)
+                    self._mode.blockSignals(False)
+            if param in ("stream", "gfx") and getattr(self, "_item_kind", None) != param:
+                self._fill_items(param, getattr(self, "_load_item", None))
+                self._load_item = None
+            self._form.setRowVisible(self._mode, param in MODE_LISTS)
+            self._form.setRowVisible(self._effect, param == "transition")
+            self._form.setRowVisible(self._duration, param == "transition")
             self._form.setRowVisible(self._ch_box, param == "channel")
             for key, cb in self._opts.items():
                 self._form.setRowVisible(cb, key in allowed)
@@ -379,6 +464,10 @@ class ObsbotEditorDialog(QDialog):
             self._form.setRowVisible(self._sig_box, False)
             self._form.setRowVisible(self._n, False)
             self._form.setRowVisible(self._mode, False)
+            self._form.setRowVisible(self._effect, False)
+            self._form.setRowVisible(self._frame, False)
+            self._form.setRowVisible(self._item_box, False)
+            self._form.setRowVisible(self._duration, False)
             self._form.setRowVisible(self._ch_box, area == "talent" and (
                 self._fn.currentData() in ("volume", "talent_volume")
                 or self._second.currentData() == "mute"))

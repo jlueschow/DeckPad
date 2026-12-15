@@ -47,6 +47,20 @@ class TailCamTest(unittest.TestCase):
         drain(cams)
         self.assertEqual(sent[0][3], {"mode": 255, "color": 5500})
 
+    def test_frame_key_sends_osc_to_the_camera(self):
+        cams, _ = connected()
+        sent = []
+        orig = tailcam.osc_send
+        tailcam.osc_send = lambda host, address, *args: sent.append((host, address, args)) or True
+        try:
+            cams.run({"cam": "Tail 2", "cmd": "frame", "n": 5})
+        finally:
+            tailcam.osc_send = orig
+        self.assertEqual(sent, [("h2", "/OBSBOT/Camera/Tail2/SetAutoZoom", (5,))])
+        state = cams.key_state({"cam": "Tail 2", "view": "frame", "n": 5}, "Ausschnitt", False)
+        self.assertEqual(state[1:], ("Ganzkörper", "gesendet", "on"))
+        self.assertEqual(cams.key_state({"cam": "Tail 2", "view": "frame", "n": 2}, "x", False)[3], "off")
+
     def test_track_cycles(self):
         cams, sent = connected()
         cams.run({"cam": "Tail 2", "cmd": "track"})
@@ -188,11 +202,11 @@ class TailCamTest(unittest.TestCase):
         cams.cams["Tail 1"].status["device_status"] = {"battery_cap": 33, "is_charge": True}
         self.assertEqual(cams.strip("Tail 1", "battery")[3], "lädt")
 
-
-if __name__ == "__main__":
-    unittest.main()
     def test_ndi_browse_finds_named_tails(self):
         out = ("11:22:17.544  Add  3  31 local.  _ndi._tcp.  HOST (macOS AV Output)\n"
                "11:22:17.544  Add  2  31 local.               _ndi._tcp.           TAIL 2_7270B4 (Tail 1)\n")
         self.assertEqual(tailcam.parse_ndi_browse(out), {"Tail 1": "TAIL 2_7270B4 (Tail 1)"})
 
+
+if __name__ == "__main__":
+    unittest.main()
