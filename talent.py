@@ -44,6 +44,9 @@ FAILED_FOR = 3.0        # so lange zeigt eine Taste „Fehler“
 HTTP_PORT = 8083
 HTTP_TIMEOUT = 2.0
 HTTP_RETRY = 60.0       # nach einem Verbindungsfehler so lange OSC benutzen
+STATE_EVERY = 2.0       # so oft wird der Gerätezustand (z. B. VFA) per HTTP gelesen
+STATE_PATH = "/mwapi/statemachine"
+VFA_MODES = (("toggle", "Umschalten"), ("on", "Einschalten"), ("off", "Ausschalten"))
 
 # Bewegungen über HTTP (gleiche Schlüssel wie MOVES)
 HTTP_MOVES = {"pan": ("/V1.0/ptz/moveRight", "/V1.0/ptz/moveLeft", "/V1.0/ptz/moveStop"),
@@ -72,6 +75,41 @@ def http_post(host: str, path: str, params: dict) -> dict:
             return {"status": e.code}
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise Unreachable(str(e)) from e
+
+
+def http_get(host: str, path: str) -> dict:
+    """Lese-Abfrage an die HTTP-Schnittstelle. Leeres dict bei jedem Fehler (Zustand bleibt dann unbekannt)."""
+    try:
+        with urllib.request.urlopen(f"http://{host}:{HTTP_PORT}{path}", timeout=HTTP_TIMEOUT) as resp:
+            data = json.loads(resp.read() or b"{}")
+        return data if isinstance(data, dict) else {}
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+
+
+def find_flag(payload, word: str):
+    """True/False für den ersten Schalter, dessen Name `word` enthält (beliebig tief verschachtelt).
+
+    Ein Wert kann bool, 0/1 oder ein dict mit "enable"/"enabled"/"isOn"/"on"/"state" sein.
+    Gibt None zurück, wenn der Talent nichts Passendes meldet (Zustand dann unbekannt)."""
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if word in str(key).lower():
+                if isinstance(value, dict):
+                    for inner in ("enable", "enabled", "isOn", "on", "state", "status"):
+                        if isinstance(value.get(inner), (bool, int)):
+                            return bool(value[inner])
+                elif isinstance(value, (bool, int)):
+                    return bool(value)
+            found = find_flag(value, word)
+            if found is not None:
+                return found
+    elif isinstance(payload, list):
+        for item in payload:
+            found = find_flag(item, word)
+            if found is not None:
+                return found
+    return None
 
 
 def reason_of(answer: dict) -> str:
@@ -127,9 +165,12 @@ def _whole(name: str) -> str:
 
 
 class Talent:
-    def __init__(self, hosts=None, port=DEFAULT_PORT, sock=None, http=None, worker=True):
+    def __init__(self, hosts=None, port=DEFAULT_PORT, sock=None, http=None, worker=True, get=None):
         self.hosts = list(hosts or [USB_HOST])
         self._http = http or http_post
+        self._get = get or http_get
+        self._state_at = 0.0
+        self.vfa = None              # True/False, None solange der Talent den Zustand nicht meldet
         self._http_off_until = 0.0
         self._jobs = queue.Queue()
         self.failed = None           # (Schlüssel, Grund, Zeitpunkt) des letzten gescheiterten Befehls
@@ -215,6 +256,16 @@ class Talent:
                 continue
             for area in ("scene", "ptzDeviceList", "recording"):
                 self._sendto(host, "/status/get", area, me, port)
+        if self.online and now - self._state_at >= STATE_EVERY and now >= self._http_off_until:
+            self._state_at = now
+            self._jobs.put({"call": self._refresh_state})
+
+    def _refresh_state(self):
+        """Gerätezustand lesen, der nicht per OSC kommt (läuft im Befehls-Thread)."""
+        if self.host:
+            found = find_flag(self._get(self.host, STATE_PATH), "vfa")
+            if found is not None:        # meldet der Talent nichts, bleibt der letzte bekannte Stand
+                self.vfa = found
 
     def feed(self, data: bytes, sender: str):
         """Eine empfangene Antwort einarbeiten."""
@@ -243,6 +294,9 @@ class Talent:
 
     def execute(self, job):
         """Einen Befehl ausführen: HTTP, bei Verbindungsfehler OSC. Ruft job["done"](ok) auf."""
+        if "call" in job:
+            job["call"]()
+            return True
         key, path, params, osc, done = job["key"], job["path"], job["params"], job["osc"], job["done"]
         ok, reason = True, ""
         host = self.host
@@ -334,6 +388,14 @@ class Talent:
         elif cmd == "live":
             import talentpreview
             talentpreview.set_enabled(not talentpreview.enabled())
+        elif cmd == "vfa":
+            mode = action.get("mode", "toggle")
+            if mode == "toggle" and self.vfa is None:        # Zustand unbekannt: das Gerät schaltet selbst um
+                self._do(("vfa",), "/V1.0/vfa/switch", None, ("/vfa/switch",), self._vfa_done(None))
+            else:
+                want = (not self.vfa) if mode == "toggle" else mode == "on"
+                self._do(("vfa",), "/V1.0/vfa/enable", {"enable": "true" if want else "false"},
+                         ("/vfa/enable", int(want)), self._vfa_done(want))
         elif cmd == "ftb":
             self._do(("ftb",), "/V1.0/scene/toggleFTB", None, ("/scene/ftbToggle",))
         elif cmd == "store":
@@ -371,6 +433,14 @@ class Talent:
                      ("/record/stop" if stop else "/record/start",), _rec)
         self.poll(force=True)
 
+    def _vfa_done(self, want):
+        def _done(ok):
+            if ok and want is not None:
+                self.vfa = want
+            elif ok:
+                self.vfa = None if self.vfa is None else not self.vfa
+        return _done
+
     def turn(self, axis: str, direction: int):
         """Ein Rastschritt am Regler: Bewegung starten bzw. verlängern, danach selbst stoppen."""
         plus, minus, stop = MOVES[axis]
@@ -401,7 +471,7 @@ class Talent:
         view, name, n = icon.get("view", ""), icon.get("name", ""), icon.get("n")
         title, value = {"camera": ("Kamera", label), "prepare": ("Nur steuern", "AUS"),
                         "ftb": ("Programm", label), "live": (label, "AUS"), "preset": (f"Position {n}", label),
-                        "record": (label, "AUS")}.get(view, ("", label))
+                        "record": (label, "AUS"), "vfa": ("Bild folgt Ton", label)}.get(view, ("", label))
         if view == "live":
             import talentpreview
             if not talentpreview.enabled():
@@ -435,6 +505,12 @@ class Talent:
             if self.recording:
                 return title, self.rec_time, "halten = Stopp", "bad"
             return title, "AUS", "halten = Start", "off"
+        if view == "vfa":
+            mode = icon.get("mode", "toggle")
+            hint = {"toggle": "drücken: umschalten", "on": "drücken: ein", "off": "drücken: aus"}[mode]
+            if self.vfa is None:
+                return title, value, hint, "off"
+            return title, "AN" if self.vfa else "AUS", hint, "on" if self.vfa else "off"
         if view == "preset":
             return title, value, "halten = merken", "ok"
         return title, value, "ab-/aufblenden" if view == "ftb" else "", "off"

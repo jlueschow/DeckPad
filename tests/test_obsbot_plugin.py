@@ -91,6 +91,16 @@ class Choices(unittest.TestCase):
         self.assertEqual(action, {"type": "tailcam", "axis": "kelvin", "cam": "Tail 3"})
         self.assertEqual(press["cam"], "Tail 3")
 
+    def test_vfa_key_roundtrip(self):
+        sel = P.default_button()
+        sel.update(cmd="vfa", mode="off")
+        icon, action, long_action = P.build_button(sel)
+        self.assertEqual(action, {"type": "talent", "cmd": "vfa", "mode": "off"})
+        self.assertEqual(icon, {"type": "talent", "view": "vfa", "mode": "off"})
+        back = P.parse_button({"icon": icon, "action": action})
+        self.assertEqual((back["cmd"], back["mode"]), ("vfa", "off"))
+        self.assertEqual(P.button_label(back), "VFA aus")
+
     def test_signals(self):
         self.assertEqual(P.signals(["A", "B"], ["X"], "B"), ["A", "B"])
         self.assertEqual(P.signals([], ["X"], "Y"), ["X", "Y"])

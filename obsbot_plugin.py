@@ -33,6 +33,7 @@ KEYS = {
         ("preset",    "Position abrufen",            "preset",    "position", ("store",),         ""),
         ("ftb",       "Schwarzblende",               "ftb",       None,       ("guard",),         "Schwarz"),
         ("record",    "Aufnahme starten/stoppen",    "record",    None,       ("guard",),         "Aufnahme"),
+        ("vfa",       "Bild folgt Ton (VFA)",        "vfa",       "mode",     (),                 "VFA"),
         ("live",      "Live-Bild an/aus",            "live",      None,       (),                 "Live-Bild"),
         ("autofocus", "Autofokus",                   "autofocus", None,       (),                 "Autofokus"),
         ("home",      "Grundstellung",               "home",      None,       (),                 "Grundstellung"),
@@ -86,6 +87,9 @@ STRIP_TAPS = {
                 ("track", "Verfolgen an/aus")],
 }
 
+# Wirkung der VFA-Taste (gleiche Liste wie talent.VFA_MODES)
+VFA_MODES = (("toggle", "Umschalten"), ("on", "Einschalten"), ("off", "Ausschalten"))
+
 TYPES = PLUGIN["types"]
 
 
@@ -116,7 +120,7 @@ def owns(kind: str, data: dict) -> bool:
 
 def default_button() -> dict:
     return {"area": "talent", "cmd": "camera", "signal": "", "n": 1, "cam": "", "opts": set(),
-            "page": ""}
+            "page": "", "mode": "toggle"}
 
 
 def parse_button(btn: dict) -> dict:
@@ -137,6 +141,8 @@ def parse_button(btn: dict) -> dict:
     sel["signal"] = main.get("name") or icon.get("name") or ""
     sel["n"] = int(main.get("n") or icon.get("n") or 1)
     sel["cam"] = main.get("cam") or icon.get("cam") or ""
+    mode = main.get("mode") or icon.get("mode")
+    sel["mode"] = mode if mode in dict(VFA_MODES) else "toggle"
     if long_action.get("type") == "talent" and long_action.get("cmd") == "store":
         sel["opts"].add("store")
     if long_action.get("type") == "tailcam" and long_action.get("cmd") == "focus_manual":
@@ -159,6 +165,9 @@ def build_button(sel: dict):
         action["name"] = icon["name"] = sel.get("signal", "")
     elif param == "position":
         action["n"] = icon["n"] = int(sel.get("n") or 1)
+    elif param == "mode":
+        mode = sel.get("mode") if sel.get("mode") in dict(VFA_MODES) else "toggle"
+        action["mode"] = icon["mode"] = mode
     elif param == "cam" and sel.get("cam"):
         action["cam"] = icon["cam"] = sel["cam"]
     long_action = None
@@ -181,6 +190,8 @@ def button_label(sel: dict) -> str:
         return sel.get("signal", "")
     if spec[3] == "position":
         return f"Position {int(sel.get('n') or 1)}"
+    if spec[3] == "mode":
+        return {"on": "VFA an", "off": "VFA aus"}.get(sel.get("mode"), "VFA")
     return spec[5]
 
 

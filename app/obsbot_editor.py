@@ -113,6 +113,12 @@ class ObsbotEditorDialog(QDialog):
         self._n.valueChanged.connect(self._update)
         self._form.addRow("Position:", self._n)
 
+        self._mode = QComboBox()
+        for key, name in P.VFA_MODES:
+            self._mode.addItem(name, key)
+        self._mode.currentIndexChanged.connect(self._update)
+        self._form.addRow("Wirkung:", self._mode)
+
         self._cam = QComboBox()
         self._cam.addItem("Gewählte Kamera (Taste „Kamera umschalten“)", "")
         for name in (cfg.get().get("tailcams") or {}):
@@ -245,6 +251,7 @@ class ObsbotEditorDialog(QDialog):
         if self._kind == "button":
             self._select(self._fn, sel["cmd"])
             self._n.setValue(int(sel["n"]))
+            self._select(self._mode, sel["mode"])
             for key, cb in self._opts.items():
                 cb.setChecked(key in sel["opts"])
             if sel.get("page"):
@@ -272,7 +279,7 @@ class ObsbotEditorDialog(QDialog):
         cam = self._cam.currentData() or ""
         if self._kind == "button":
             return {"area": area, "cmd": self._fn.currentData(), "signal": self._signal.currentText().strip(),
-                    "n": self._n.value(), "cam": cam, "page": self._page.currentData() or "",
+                    "n": self._n.value(), "cam": cam, "mode": self._mode.currentData() or "toggle", "page": self._page.currentData() or "",
                     "opts": {k for k, cb in self._opts.items() if cb.isChecked()}}
         if self._kind == "knob":
             return {"area": area, "axis": self._fn.currentData(), "press": self._second.currentData() or "",
@@ -300,12 +307,14 @@ class ObsbotEditorDialog(QDialog):
             self._form.setRowVisible(self._sig_box, param == "signal")
             self._form.setRowVisible(self._n, param == "position")
             self._form.setRowVisible(self._cam, param == "cam")
+            self._form.setRowVisible(self._mode, param == "mode")
             for key, cb in self._opts.items():
                 self._form.setRowVisible(cb, key in allowed)
             self._form.setRowVisible(self._page, "goto" in allowed and self._opts["goto"].isChecked())
         else:
             self._form.setRowVisible(self._sig_box, False)
             self._form.setRowVisible(self._n, False)
+            self._form.setRowVisible(self._mode, False)
             self._form.setRowVisible(self._cam, area == "tailcam")
             for cb in self._opts.values():
                 self._form.setRowVisible(cb, False)

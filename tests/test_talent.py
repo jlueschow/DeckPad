@@ -39,8 +39,9 @@ class FakeHTTP:
         return self.answers.get(path, {"status": 0})
 
 
-def connected(http=None):
-    t = talent.Talent(sock=FakeSocket(), http=http or FakeHTTP(), worker=False)
+def connected(http=None, state=None):
+    t = talent.Talent(sock=FakeSocket(), http=http or FakeHTTP(), worker=False,
+                      get=lambda host, path: state if state is not None else {})
     t.feed(reply("scene", {"sceneList": [{"name": "Tail 3", "uuid": "u3", "isPGM": True},
                                          {"name": "Tail 1", "uuid": "u1"}]}), HOST)
     t.feed(reply("ptzDeviceList", {"deviceList": [
@@ -180,6 +181,34 @@ class TalentTest(unittest.TestCase):
         t._http_off_until = 0
         t.run({"cmd": "ftb"})
         self.assertEqual(commands(t), ["/V1.0/scene/toggleFTB"])
+
+    def test_vfa_key_sets_and_shows_state(self):
+        t = connected()
+        t.run({"cmd": "vfa", "mode": "on"})
+        self.assertEqual(commands(t), ["/V1.0/vfa/enable"])
+        self.assertEqual(t._http.calls[0][1], {"enable": "true"})
+        self.assertTrue(t.vfa)
+        self.assertEqual(t.key_state({"view": "vfa", "mode": "on"}, "VFA")[1::2], ("AN", "on"))
+        t.run({"cmd": "vfa", "mode": "toggle"})
+        drain(t)
+        self.assertEqual(t._http.calls[-1][1], {"enable": "false"})
+        self.assertFalse(t.vfa)
+
+    def test_vfa_toggle_without_known_state_uses_switch(self):
+        t = connected()
+        t.run({"cmd": "vfa"})
+        self.assertEqual(commands(t), ["/V1.0/vfa/switch"])
+        self.assertIsNone(t.vfa)
+        self.assertEqual(t.key_state({"view": "vfa"}, "VFA")[3], "off")
+
+    def test_vfa_state_is_read_from_device(self):
+        t = connected(state={"data": {"vfa": {"enable": True}}})
+        t._state_at = 0
+        t.poll(force=True)
+        drain(t)
+        self.assertTrue(t.vfa)
+        self.assertIsNone(talent.find_flag({"scene": {"name": "x"}}, "vfa"))
+        self.assertFalse(talent.find_flag([{"isVfaOn": 0}], "vfa"))
 
     def test_knob_error_shows_on_strip(self):
         http = FakeHTTP()
